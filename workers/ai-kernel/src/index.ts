@@ -13,7 +13,8 @@
 import type { ExecutionContextLike, ScheduledEventLike } from "../../control-plane-shared/src/types.ts";
 import { errorResponse, healthResponse, json, limitParam, newId, readJsonObject, serviceMetadata } from "../../control-plane-shared/src/http.ts";
 import { COLLABORATOR_MIGRATIONS, readinessResponse } from "../../control-plane-shared/src/readiness.ts";
-import { accessGate, actorOf, authenticate, identityAllowed, isOwner, listConfigured, requireApprover, requireOperator } from "../../control-plane-shared/src/access.ts";
+import { accessGate, actorOf, authenticate, authenticateChatgpt, identityAllowed, isOwner, listConfigured, requireApprover, requireOperator } from "../../control-plane-shared/src/access.ts";
+import { handleChatgptMcp } from "./chatgpt-mcp.ts";
 import { CAPABILITIES, getActivePrincipalByIdentity, getAgent } from "../../control-plane-shared/src/capabilities.ts";
 import {
   addAgentPrincipal, agentStatus, listActions, listAgents, revokeAgentPrincipal,
@@ -83,6 +84,15 @@ async function isOwnerRequest(request: Request, env: Env): Promise<boolean> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    // CG1 (owner 2026-11-28: "Terbatas"; ADR-0017 amendment): the ChatGPT connector's own path, before the Worker's own
+    // gate. Only a JWT of its own Access application (CHATGPT_ACCESS_AUD) is accepted here, and only the owner; such a
+    // JWT is refused on every other path (access.ts). Unset AUD: 404, the connector is off.
+    if (url.pathname === "/mcp/chatgpt") {
+      const auth = await authenticateChatgpt(request, env);
+      if (!auth.ok) return auth.response;
+      if (auth.identity.via !== "chatgpt" || !isOwner(auth.identity, env)) return errorResponse(403, "owner_required", "the ChatGPT connector signs in as the owner");
+      return await handleChatgptMcp(request, env, actorOf(auth.identity));
+    }
     const blocked = await accessGate(request, env);
     if (blocked) return blocked;
     const path = url.pathname;
@@ -100,7 +110,7 @@ export default {
       }
       if (path === "/") {
         return serviceMetadata(env, "AI Worker OS kernel: agent processes, policy-gated syscalls, MCP front door", [
-          "POST /mcp (MCP, JSON-RPC)", "GET /v1/kernel", "GET /v1/model-router", "POST /v1/model-router/state (the owner)", "GET /v1/incidents", "POST /v1/kernel/agents-enabled", "GET /v1/status", "GET /v1/notices", "GET /v1/owner/inbox", "GET /v1/conversations", "GET /v1/conversations/{id}", "POST /v1/conversations/{id}/turns", "POST /v1/conversations/{id}/turns/{n}/rating", "GET /v1/corrections?subject=&target=&side=&since=&limit= (the owner)", "POST /v1/corrections (the owner)", "GET /v1/reputation?subject= (operators; the teaching record)", "GET /v1/hub (WebSocket; operators)", "GET /v1/autonomy", "POST /v1/autonomy/{group} (the owner)", "GET /v1/proposals", "POST /v1/proposals (a chat directive into a draft; the owner)", "GET /v1/proposals/{id}", "POST /v1/proposals/{id}/confirm | reject | corrections (the owner)", "GET /v1/councils", "GET /v1/councils/{id}", "POST /v1/councils", "POST /v1/councils/{id}/messages | pick | dismiss | start | corrections", "GET /v1/metabolism", "GET /v1/mesh", "GET /v1/vision", "GET /v1/adr", "GET /v1/adr/{id}", "GET /v1/evolution", "POST /v1/evolution/mode (off: operators; on: the owner)", "GET /v1/evolution/intents/{id} (an intent, its next actor and its history)", "POST /v1/evolution/intents/{id}/close (a waiting_external intent, with a reason; the owner)", "POST /v1/evolution/intents/{id}/progress (an external intent one step forward or refused; the owner, or an EVOLUTION_PROGRESS_IDENTITIES service on an assigned intent)", "GET /v1/consensus", "GET /v1/consensus/report?days=7", "POST /v1/consensus/mode (raise: APPROVER_IDENTITIES person; lower: operators)", "GET /v1/consensus/{id}", "POST /v1/consensus/{id}/approve|reject (APPROVER_IDENTITIES)", "GET /v1/reports?agent_id=&kind=&limit=",
+          "POST /mcp (MCP, JSON-RPC)", "POST /mcp/chatgpt (the ChatGPT connector's MCP; its own Access application, the owner only; drafts, status, reports, approval requests)", "GET /v1/kernel", "GET /v1/model-router", "POST /v1/model-router/state (the owner)", "GET /v1/incidents", "POST /v1/kernel/agents-enabled", "GET /v1/status", "GET /v1/notices", "GET /v1/owner/inbox", "GET /v1/conversations", "GET /v1/conversations/{id}", "POST /v1/conversations/{id}/turns", "POST /v1/conversations/{id}/turns/{n}/rating", "GET /v1/corrections?subject=&target=&side=&since=&limit= (the owner)", "POST /v1/corrections (the owner)", "GET /v1/reputation?subject= (operators; the teaching record)", "GET /v1/hub (WebSocket; operators)", "GET /v1/autonomy", "POST /v1/autonomy/{group} (the owner)", "GET /v1/proposals", "POST /v1/proposals (a chat directive into a draft; the owner)", "GET /v1/proposals/{id}", "POST /v1/proposals/{id}/confirm | reject | corrections (the owner)", "GET /v1/councils", "GET /v1/councils/{id}", "POST /v1/councils", "POST /v1/councils/{id}/messages | pick | dismiss | start | corrections", "GET /v1/metabolism", "GET /v1/mesh", "GET /v1/vision", "GET /v1/adr", "GET /v1/adr/{id}", "GET /v1/evolution", "POST /v1/evolution/mode (off: operators; on: the owner)", "GET /v1/evolution/intents/{id} (an intent, its next actor and its history)", "POST /v1/evolution/intents/{id}/close (a waiting_external intent, with a reason; the owner)", "POST /v1/evolution/intents/{id}/progress (an external intent one step forward or refused; the owner, or an EVOLUTION_PROGRESS_IDENTITIES service on an assigned intent)", "GET /v1/consensus", "GET /v1/consensus/report?days=7", "POST /v1/consensus/mode (raise: APPROVER_IDENTITIES person; lower: operators)", "GET /v1/consensus/{id}", "POST /v1/consensus/{id}/approve|reject (APPROVER_IDENTITIES)", "GET /v1/reports?agent_id=&kind=&limit=",
           "POST /v1/reports/{id}/acknowledge (APPROVER_IDENTITIES person; critical reports only)",
           "GET /v1/alerts", "POST /v1/alerts | /v1/alerts/{id} | /v1/alerts/{id}/test, DELETE /v1/alerts/{id} (APPROVER_IDENTITIES)",
           "GET /v1/agents", "GET /v1/agents/{id}", "GET /v1/agents/{id}/actions", "POST /v1/agents/{id}/wake",
@@ -147,6 +157,19 @@ export default {
       }
       const operator = await requireOperator(request, env);
       return operator.ok ? await handleMcp(request, env, operator.actor, await isApprover(request, env), undefined, await isOwnerRequest(request, env)) : operator.response;
+    }
+
+    // CG1 (owner 2026-11-28: "Token baca untuk Claude"): a service token in ORCHESTRATOR_READ_IDENTITIES (empty by
+    // default) reads GET /v1/proposals (?via=chatgpt&state=draft) and nothing else, without an operator role.
+    {
+      const who = await authenticate(request, env);
+      if (who.ok && who.identity.type === "service_token" && identityAllowed(who.identity, env.ORCHESTRATOR_READ_IDENTITIES)) {
+        if (path !== "/v1/proposals" || request.method !== "GET") return errorResponse(403, "read_only_identity", "this identity reads GET /v1/proposals only");
+        const via = url.searchParams.get("via");
+        const state = url.searchParams.get("state");
+        if ((via !== null && via !== "chatgpt") || (state !== null && !/^[a-z_]{1,20}$/.test(state))) return errorResponse(400, "invalid_request", "via is chatgpt; state is a proposal state");
+        return json(await listTypedProposals(env.DB, { ...(via ? { via: "chatgpt" as const } : {}), ...(state ? { state } : {}) }));
+      }
     }
 
     // Issue #327 C2 (owner 2026-11-28: "Ya Kerjakan"): an external intent's progress, before the operator gate so that the
@@ -314,7 +337,12 @@ export default {
       // off by kind) or rejects a draft. Nothing is executed here: consensus, the evolver, the orchestrator or xauusd act.
       if (path === "/v1/proposals" || path.startsWith("/v1/proposals/")) {
         if (path === "/v1/proposals") {
-          if (request.method === "GET") return json(await listTypedProposals(env.DB));
+          if (request.method === "GET") {
+            // CG1: operators may narrow the list too (?via=chatgpt, ?state=draft).
+            const via = url.searchParams.get("via");
+            const state = url.searchParams.get("state");
+            return json(await listTypedProposals(env.DB, { ...(via === "chatgpt" ? { via: "chatgpt" as const } : {}), ...(state && /^[a-z_]{1,20}$/.test(state) ? { state } : {}) }));
+          }
           if (request.method !== "POST") return errorResponse(405, "method_not_allowed");
           // HAIC H2b: the owner's chat directive becomes a draft (one model call from the chat's budget); only a draft.
           if (!isOwner(operator.identity, env)) return errorResponse(403, "owner_required", "only the owner turns a directive into a proposal");

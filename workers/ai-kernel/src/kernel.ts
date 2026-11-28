@@ -34,6 +34,10 @@ export interface CouncilStub {
   storeTranscript(): Promise<unknown>;
 }
 export interface KernelHttpEnv extends KernelEnv {
+  /** CG1: the AUD of the ChatGPT connector's own Access application (Managed OAuth); unset: the connector is off. */
+  CHATGPT_ACCESS_AUD?: string;
+  /** CG1: Access service-token common names that may only GET /v1/proposals (the orchestrator's read); empty: none. */
+  ORCHESTRATOR_READ_IDENTITIES?: string;
   /** Issue #327 C2: the Access service-token common names that may move an assigned external intent; empty: owner only. */
   EVOLUTION_PROGRESS_IDENTITIES?: string;
   SUPERVISOR: SupervisorNamespace;

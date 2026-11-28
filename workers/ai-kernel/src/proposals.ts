@@ -36,22 +36,35 @@ const present = (r: ProposalRow) => {
 };
 
 /** Store a validated draft. Returns the validation errors instead when it is not a valid typed_proposal.v1. */
-export async function insertDraft(db: D1Database, tp: TypedProposal, createdBy: string, now = Date.now()): Promise<{ ok: true; proposal_id: string } | { ok: false; errors: string[] }> {
+export async function insertDraft(db: D1Database, tp: TypedProposal, createdBy: string, now = Date.now(), opts: { via?: "chatgpt" } = {}): Promise<{ ok: true; proposal_id: string } | { ok: false; errors: string[] }> {
   const errors = validateTypedProposal(tp);
   if (errors.length) {
     await audit(db, "draft_invalid", createdBy, tp.proposal_id ?? "unknown", "invalid", { kind: tp.kind ?? null, origin: tp.origin ?? null, errors: errors.slice(0, 10) });
     return { ok: false, errors };
   }
-  await db.prepare(`INSERT INTO typed_proposals (proposal_id, kind, state, title, origin_source, origin_ref, body_json, created_by, created_at, updated_at, expires_at)
-    VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`).bind(tp.proposal_id, tp.kind, tp.title, tp.origin.source, tp.origin.ref, JSON.stringify(tp), createdBy, iso(now), iso(now), iso(now + DRAFT_WINDOW_MS)).run();
-  await audit(db, "drafted", createdBy, tp.proposal_id, "draft", { kind: tp.kind, origin: tp.origin, evidence_refs: tp.evidence_refs.length });
+  // CG1 (migration 0094): a draft from the ChatGPT connector records via 'chatgpt'; every other draft leaves it NULL.
+  if (opts.via) {
+    await db.prepare(`INSERT INTO typed_proposals (proposal_id, kind, state, title, origin_source, origin_ref, body_json, created_by, created_at, updated_at, expires_at, via)
+      VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(tp.proposal_id, tp.kind, tp.title, tp.origin.source, tp.origin.ref, JSON.stringify(tp), createdBy, iso(now), iso(now), iso(now + DRAFT_WINDOW_MS), opts.via).run();
+  } else {
+    await db.prepare(`INSERT INTO typed_proposals (proposal_id, kind, state, title, origin_source, origin_ref, body_json, created_by, created_at, updated_at, expires_at)
+      VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)`).bind(tp.proposal_id, tp.kind, tp.title, tp.origin.source, tp.origin.ref, JSON.stringify(tp), createdBy, iso(now), iso(now), iso(now + DRAFT_WINDOW_MS)).run();
+  }
+  await audit(db, "drafted", createdBy, tp.proposal_id, "draft", { kind: tp.kind, origin: tp.origin, evidence_refs: tp.evidence_refs.length, ...(opts.via ? { via: opts.via } : {}) });
   return { ok: true, proposal_id: tp.proposal_id };
 }
 
-/** GET /v1/proposals: the newest 50, with what each kind does once confirmed. */
-export async function listTypedProposals(db: D1Database) {
+/**
+ * GET /v1/proposals: the newest 50, with what each kind does once confirmed. CG1: `via` (chatgpt) and `state` narrow
+ * the list (the orchestrator's read: ?via=chatgpt&state=draft).
+ */
+export async function listTypedProposals(db: D1Database, filter: { via?: "chatgpt"; state?: string } = {}) {
   try {
-    const rows = (await db.prepare("SELECT * FROM typed_proposals ORDER BY created_at DESC LIMIT 50").all<ProposalRow>()).results ?? [];
+    const where: string[] = [];
+    const args: string[] = [];
+    if (filter.via) { where.push("via = ?"); args.push(filter.via); }
+    if (filter.state) { where.push("state = ?"); args.push(filter.state); }
+    const rows = (await db.prepare(`SELECT * FROM typed_proposals${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT 50`).bind(...args).all<ProposalRow>()).results ?? [];
     return { schema: "typed_proposals.v1", available: true, proposals: rows.map(present) };
   } catch (err) {
     if (/no such table/i.test(String((err as Error)?.message ?? err))) return { schema: "typed_proposals.v1", available: false, proposals: [] };
@@ -174,4 +187,22 @@ export async function recordPolicyHandoff(db: D1Database, id: string, outcome: {
     await setState(db, id, "failed", { reason: outcome.reason.slice(0, 300) }, now);
     await audit(db, "handoff_failed", "agent:supervisor", id, "failed", { path: "consensus", reason: outcome.reason.slice(0, 300) });
   }
+}
+
+/**
+ * CG1: the ChatGPT client withdraws a draft it made itself (via 'chatgpt', the same identity, still a draft, not
+ * expired): state rejected with the reason "cancelled via ChatGPT". Any other proposal is refused.
+ */
+export async function cancelChatgptDraft(db: D1Database, actor: string, id: string, now = Date.now()) {
+  if (!isProposalId(id)) throw new ProposalError(400, "invalid_request", "a proposal id is tp_ and 16 hex digits");
+  const row = await db.prepare("SELECT proposal_id, state, created_by, via, expires_at FROM typed_proposals WHERE proposal_id = ?").bind(id)
+    .first<{ proposal_id: string; state: string; created_by: string; via: string | null; expires_at: string }>();
+  if (!row) throw new ProposalError(404, "not_found", "no such proposal");
+  if (row.via !== "chatgpt" || row.created_by !== actor) throw new ProposalError(403, "not_yours", "only a draft this ChatGPT client made can be cancelled here");
+  if (row.state !== "draft" || row.expires_at <= iso(now)) throw new ProposalError(409, "not_a_draft", `the proposal is ${row.state}; only a waiting draft can be cancelled`);
+  const r = await db.prepare("UPDATE typed_proposals SET state = 'rejected', decided_by = ?, decided_at = ?, reason = 'cancelled via ChatGPT', updated_at = ? WHERE proposal_id = ? AND state = 'draft'")
+    .bind(actor, iso(now), iso(now), id).run();
+  if (!r.meta?.changes) throw new ProposalError(409, "not_a_draft", "the proposal changed meanwhile");
+  await audit(db, "cancelled", actor, id, "rejected", { via: "chatgpt" });
+  return { proposal_id: id, state: "rejected", cancelled: true };
 }

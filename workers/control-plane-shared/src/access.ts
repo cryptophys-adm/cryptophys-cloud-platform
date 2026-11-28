@@ -14,12 +14,20 @@
 export interface AccessEnv {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  /**
+   * CG1 (owner 2026-11-28, "Terbatas"; the coordinator: a path-scoped Access application for /mcp/chatgpt): the AUD of
+   * the ChatGPT connector's own Access application (Managed OAuth). A JWT for it is a ChatGPT client: it is refused on
+   * every path but /mcp/chatgpt, and only it is accepted there. Unset: the connector is off.
+   */
+  CHATGPT_ACCESS_AUD?: string;
 }
 
 export interface AccessIdentity {
   /** Email for people, or the service token's common_name for automation. */
   subject: string;
   type: "user" | "service_token";
+  /** CG1: the client class. "chatgpt" only for a JWT of the ChatGPT connector's Access application (its own AUD). */
+  via?: "chatgpt";
 }
 
 const CLOCK_SKEW_SECONDS = 60;
@@ -69,8 +77,26 @@ async function signingKeys(domain: string, forceRefresh: boolean): Promise<Jwk[]
 
 export type AccessResult = { ok: true; identity: AccessIdentity } | { ok: false; reason: string };
 
-/** Verify a Cloudflare Access JWT. Never throws. */
+/** Verify a Cloudflare Access JWT for the Worker's own application (ACCESS_AUD). Never throws. */
 export async function verifyAccessJwt(token: string, env: AccessEnv, nowSeconds = Math.floor(Date.now() / 1000)): Promise<AccessResult> {
+  return verifyFor(token, env, "default", nowSeconds);
+}
+
+/** CG1: whether the ChatGPT connector is configured: Access, and a ChatGPT AUD of its own (never the Worker's). */
+export function chatgptConfigured(env: AccessEnv): boolean {
+  return accessConfigured(env) && typeof env.CHATGPT_ACCESS_AUD === "string" && env.CHATGPT_ACCESS_AUD.length > 0 && env.CHATGPT_ACCESS_AUD !== env.ACCESS_AUD;
+}
+
+/**
+ * CG1: verify a JWT of the ChatGPT connector's Access application (CHATGPT_ACCESS_AUD). The identity carries
+ * via: "chatgpt". A token that also names the Worker's own AUD is refused: the two applications never overlap.
+ */
+export async function verifyChatgptJwt(token: string, env: AccessEnv, nowSeconds = Math.floor(Date.now() / 1000)): Promise<AccessResult> {
+  if (!chatgptConfigured(env)) return { ok: false, reason: "chatgpt_not_configured" };
+  return verifyFor(token, env, "chatgpt", nowSeconds);
+}
+
+async function verifyFor(token: string, env: AccessEnv, app: "default" | "chatgpt", nowSeconds: number): Promise<AccessResult> {
   if (!accessConfigured(env)) return { ok: false, reason: "access_not_configured" };
   const parts = token.split(".");
   if (parts.length !== 3) return { ok: false, reason: "malformed_token" };
@@ -102,14 +128,19 @@ export async function verifyAccessJwt(token: string, env: AccessEnv, nowSeconds 
   }
 
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!aud.includes(env.ACCESS_AUD)) return { ok: false, reason: "wrong_audience" };
+  const own = app === "chatgpt" ? env.CHATGPT_ACCESS_AUD : env.ACCESS_AUD;
+  const other = app === "chatgpt" ? env.ACCESS_AUD : env.CHATGPT_ACCESS_AUD;
+  if (!aud.includes(own)) return { ok: false, reason: "wrong_audience" };
+  // CG1: a ChatGPT token never passes the Worker's own gate, and a Worker token never passes /mcp/chatgpt.
+  if (other && aud.includes(other)) return { ok: false, reason: app === "chatgpt" ? "not_a_chatgpt_token" : "chatgpt_audience" };
   if (claims.iss !== `https://${domain}`) return { ok: false, reason: "wrong_issuer" };
   if (typeof claims.exp !== "number" || claims.exp + CLOCK_SKEW_SECONDS < nowSeconds) return { ok: false, reason: "expired" };
   if (typeof claims.nbf === "number" && claims.nbf - CLOCK_SKEW_SECONDS > nowSeconds) return { ok: false, reason: "not_yet_valid" };
 
-  if (typeof claims.email === "string" && claims.email) return { ok: true, identity: { subject: claims.email, type: "user" } };
+  const via = app === "chatgpt" ? { via: "chatgpt" as const } : {};
+  if (typeof claims.email === "string" && claims.email) return { ok: true, identity: { subject: claims.email, type: "user", ...via } };
   if (typeof claims.common_name === "string" && claims.common_name) {
-    return { ok: true, identity: { subject: claims.common_name, type: "service_token" } };
+    return { ok: true, identity: { subject: claims.common_name, type: "service_token", ...via } };
   }
   return { ok: false, reason: "no_identity" };
 }
@@ -130,6 +161,19 @@ export async function authenticate(request: Request, env: AccessEnv): Promise<Au
   const result = await verifyAccessJwt(token, env);
   if (!result.ok) {
     console.warn(JSON.stringify({ event: "access_denied", reason: result.reason }));
+    return { ok: false, response: denied(403, "access_denied") };
+  }
+  return { ok: true, identity: result.identity };
+}
+
+/** CG1: the ChatGPT connector's request: its own Access application only (verifyChatgptJwt). */
+export async function authenticateChatgpt(request: Request, env: AccessEnv): Promise<Authentication> {
+  if (!chatgptConfigured(env)) return { ok: false, response: denied(404, "not_found") };
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (!token) return { ok: false, response: denied(403, "access_denied") };
+  const result = await verifyChatgptJwt(token, env);
+  if (!result.ok) {
+    console.warn(JSON.stringify({ event: "access_denied", client: "chatgpt", reason: result.reason }));
     return { ok: false, response: denied(403, "access_denied") };
   }
   return { ok: true, identity: result.identity };

@@ -15,6 +15,7 @@ import { boundedString, engineFor, type AiTask } from "../../control-plane-share
 import { readinessResponse } from "../../control-plane-shared/src/readiness.ts";
 import { accessGate, requireOperator } from "../../control-plane-shared/src/access.ts";
 import { agentSyscallChecks, PROHIBITED_CAPABILITY, TRADING_CAPABILITY } from "../../control-plane-shared/src/capabilities.ts";
+import { chatgptDecision } from "../../control-plane-shared/src/chatgpt-policy.ts";
 
 export type Env = BaseEnv & { AGENTS?: AgentRpcBinding };
 
@@ -45,6 +46,11 @@ export async function getActivePowerMode(db: D1Database): Promise<"survival" | "
 
 /** Deterministic rule evaluation. AI is never consulted here. */
 export async function evaluatePolicy(db: D1Database, action: string, resource: string, context: JsonObject): Promise<PolicyResult> {
+  // CG1 (owner 2026-11-28, "Terbatas"): the ChatGPT client first, deny by default, the owner included.
+  const chatgpt = chatgptDecision(action, resource, context);
+  if (chatgpt) {
+    return { decision: chatgpt.allow ? "allow" : "deny", reason: chatgpt.allow ? "all policy checks passed" : "failed: chatgpt_client", checks: [check("chatgpt_client", chatgpt.allow, chatgpt.reason)] };
+  }
   const checks: PolicyCheck[] = [];
   if (action === "deploy") {
     const svc = await db.prepare("SELECT status, environment FROM service_registry WHERE service_id = ?")
