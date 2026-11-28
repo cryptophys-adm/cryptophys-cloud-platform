@@ -13,12 +13,15 @@
 //   reports_read      recent agent reports, bounded
 //   approval_request  asks the owner to decide a waiting draft: the owner's inbox lists it, and a Telegram notice
 //   task_cancel       withdraws a draft this client made, still waiting
+//   report_detail     one allowed report in full (CG1b, owner 2026-11-28 "ya versi penuh"): its body with every
+//                     credential redacted (secret-redact.ts), paged at REPORT_DETAIL_MAX_BYTES
 // There is no approve, confirm, merge, deploy, mode, secret, Access or trading tool. Rate limits per identity
 // (CHATGPT_LIMITS); text is words only (no price-like number, no secret), capped; unknown arguments are refused.
 import type { JsonObject } from "../../control-plane-shared/src/http.ts";
 import { appendAuditEvent } from "../../control-plane-shared/src/audit.ts";
 import { normalizeText, textCarriesPrice } from "../../control-plane-shared/src/correction.ts";
 import { secretInText } from "../../control-plane-shared/src/conversation.ts";
+import { redactSecrets } from "../../control-plane-shared/src/secret-redact.ts";
 import { CHATGPT_ALLOWED_TOOLS, CHATGPT_LIMITS, CHATGPT_POLICY_ACTION, CHATGPT_SOURCE, isChatgptTool, type ChatgptTool } from "../../control-plane-shared/src/chatgpt-policy.ts";
 import { TP_LIMITS, TP_SCHEMA, newProposalId, type TypedProposal } from "../../control-plane-shared/src/typed-proposal.ts";
 import { isPolicyParameter } from "../../control-plane-shared/src/policy-params.ts";
@@ -47,6 +50,8 @@ export const CHATGPT_TOOLS: readonly Tool[] = Object.freeze([
   { name: "approval_request", args: ["proposal_id", "note"], description: "Ask the owner to decide a waiting draft. The owner's inbox lists it and a Telegram notice goes out; the owner clicks in the Console. Nothing is approved here.",
     inputSchema: { type: "object", properties: { proposal_id: str("tp_...", 19), note: str("what the owner should look at, words only", 300) }, required: ["proposal_id"] } },
   { name: "task_cancel", args: ["proposal_id"], description: "Withdraw a draft this ChatGPT client made, while it still waits.", inputSchema: { type: "object", properties: { proposal_id: str("tp_...", 19) }, required: ["proposal_id"] } },
+  { name: "report_detail", args: ["report_id", "offset"], description: "One agent report in full (a report_id from reports_read): subject, severity, agent, kind, time, acknowledgement and the whole body (findings, evidence, diagnostics, refs, recommendations), credentials redacted. A report over 32 KB comes in pages: call again with offset set to next_offset and join the chunks.",
+    inputSchema: { type: "object", properties: { report_id: str("rpt_...", 68), offset: { type: "integer", minimum: 0, description: "byte offset into the report's JSON, from next_offset" } }, required: ["report_id"] } },
 ] as const);
 if (CHATGPT_TOOLS.map((t) => t.name).join() !== CHATGPT_ALLOWED_TOOLS.join()) throw new Error("chatgpt tools drift from CHATGPT_ALLOWED_TOOLS");
 
@@ -90,12 +95,70 @@ export async function rateLimited(env: KernelHttpEnv, actor: string, tool: Chatg
   return null;
 }
 
+/** The most a report_detail answer carries, in bytes of the tool's text; a larger report comes in pages. */
+export const REPORT_DETAIL_MAX_BYTES = 32 * 1024;
+const RPT = /^rpt_[A-Za-z0-9_-]{1,64}$/;
+const utf8 = new TextEncoder();
+const bytesOf = (s: string) => utf8.encode(s).length;
+/** Extra audit fields a tool reports (keys and sizes only, never a body). */
+type AuditMeta = Record<string, unknown>;
+
+/** report_detail: one report of an allowed kind, redacted; an unknown id and a kind not allowed are the same not_found. */
+async function reportDetail(env: KernelHttpEnv, a: JsonObject, meta: AuditMeta): Promise<unknown> {
+  const reportId = typeof a.report_id === "string" ? a.report_id : "";
+  if (!RPT.test(reportId)) throw new ToolRefusal("invalid_argument", "report_id is rpt_ and up to 64 letters, digits, _ or -");
+  if (a.offset !== undefined && !(Number.isSafeInteger(a.offset) && (a.offset as number) >= 0)) throw new ToolRefusal("invalid_argument", "offset is a non-negative integer");
+  meta.report_id = reportId;
+  const kinds = [...CHATGPT_REPORT_KINDS];
+  const row = await env.DB.prepare(
+    `SELECT r.report_id, r.agent_id, r.kind, r.severity, r.subject, r.body_json, r.created_at,
+       k.acknowledged_by, k.reason AS ack_reason, k.acknowledged_at
+     FROM agent_reports r LEFT JOIN agent_report_acknowledgements k ON k.report_id = r.report_id
+     WHERE r.report_id = ? AND r.kind IN (${kinds.map(() => "?").join(", ")})`,
+  ).bind(reportId, ...kinds).first<{ report_id: string; agent_id: string; kind: string; severity: string; subject: string; body_json: string | null; created_at: string; acknowledged_by: string | null; ack_reason: string | null; acknowledged_at: string | null }>();
+  if (!row) throw new ToolRefusal("not_found", "no such report");
+  meta.kind = row.kind;
+  let body: unknown = row.body_json;
+  if (typeof row.body_json === "string") { try { body = JSON.parse(row.body_json); } catch { body = row.body_json; } }
+  const { value: report, redactions } = redactSecrets({
+    report_id: row.report_id, kind: row.kind, severity: row.severity, agent_id: row.agent_id, subject: row.subject, created_at: row.created_at,
+    acknowledgement: row.acknowledged_at ? { acknowledged_by: row.acknowledged_by, reason: row.ack_reason, acknowledged_at: row.acknowledged_at } : null,
+    body: body ?? null,
+  });
+  meta.redactions = redactions;
+  const offset = (a.offset as number | undefined) ?? 0;
+  const whole = { report_id: reportId, offset: 0, truncated: false, next_offset: null, redactions, report };
+  if (offset === 0 && bytesOf(JSON.stringify(whole, null, 2)) <= REPORT_DETAIL_MAX_BYTES) {
+    meta.bytes = bytesOf(JSON.stringify(whole, null, 2)); meta.truncated = false;
+    return whole;
+  }
+  // Paged: the report's compact JSON, cut on a UTF-8 character boundary; the chunks joined in order parse as the report.
+  const all = utf8.encode(JSON.stringify(report));
+  if (offset >= all.length) throw new ToolRefusal("invalid_argument", `offset is past the end of the report (${all.length} bytes)`);
+  let start = offset;
+  while (start < all.length && (all[start] & 0xc0) === 0x80) start += 1;
+  const page = (budget: number) => {
+    let end = Math.min(all.length, start + Math.max(1, budget));
+    while (end < all.length && end > start + 1 && (all[end] & 0xc0) === 0x80) end -= 1;
+    const next = end < all.length ? end : null;
+    return { report_id: reportId, offset: start, truncated: next !== null, next_offset: next, total_bytes: all.length, redactions, chunk: new TextDecoder().decode(all.subarray(start, end)) };
+  };
+  let budget = REPORT_DETAIL_MAX_BYTES - 512, out = page(budget);
+  for (let size = bytesOf(JSON.stringify(out, null, 2)); size > REPORT_DETAIL_MAX_BYTES; size = bytesOf(JSON.stringify(out, null, 2))) {
+    budget -= Math.max(64, size - REPORT_DETAIL_MAX_BYTES);
+    out = page(budget);
+  }
+  meta.bytes = bytesOf(JSON.stringify(out, null, 2)); meta.truncated = out.truncated; meta.offset = out.offset;
+  return out;
+}
+
 const intOf = (v: unknown, lo: number, hi: number, dflt: number) => (Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? v as number : dflt);
 const TP = /^tp_[0-9a-f]{16}$/;
 const INT = /^int_[0-9a-f]{12}$/;
 
-async function runTool(env: KernelHttpEnv, actor: string, tool: ChatgptTool, a: JsonObject, now: number): Promise<unknown> {
+async function runTool(env: KernelHttpEnv, actor: string, tool: ChatgptTool, a: JsonObject, now: number, meta: AuditMeta = {}): Promise<unknown> {
   switch (tool) {
+    case "report_detail": return await reportDetail(env, a, meta);
     case "task_create": {
       const kind = a.kind;
       if (kind !== "repository_task" && kind !== "policy_parameter") throw new ToolRefusal("invalid_argument", "kind is repository_task or policy_parameter");
@@ -200,7 +263,7 @@ export async function handleChatgptMcp(request: Request, env: KernelHttpEnv, act
   switch (msg.method) {
     case "initialize":
       return rpc(id, { protocolVersion: PROTOCOL_VERSION, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "cryptophys-ai-kernel-chatgpt", version: "1.0.0" },
-        instructions: "The cryptophys platform for the owner's ChatGPT: create tasks as drafts, read status and reports, and ask the owner for a decision. Merges, deploys, live trading, secrets and funds are the owner's clicks in the Console; no tool here can do them." });
+        instructions: "The cryptophys platform for the owner's ChatGPT: create tasks as drafts, read status and reports (a report in full, credentials redacted), and ask the owner for a decision. Merges, deploys, live trading, secrets and funds are the owner's clicks in the Console; no tool here can do them." });
     case "ping": return rpc(id, {});
     case "tools/list": return rpc(id, { tools: CHATGPT_TOOLS.map(({ args: _a, ...t }) => t) });
     case "tools/call": {
@@ -224,13 +287,14 @@ export async function handleChatgptMcp(request: Request, env: KernelHttpEnv, act
         await audit("denied", { reason: decision?.reason ?? "policy_unavailable", decision_id: decision?.decision_id ?? null });
         return rpc(id, text({ error: "denied", message: decision?.reason ?? "policy_unavailable" }, true));
       }
+      const meta: AuditMeta = {};
       try {
-        const out = await runTool(env, actor, name, args, now);
-        await audit("succeeded", { decision_id: decision.decision_id ?? null });
+        const out = await runTool(env, actor, name, args, now, meta);
+        await audit("succeeded", { decision_id: decision.decision_id ?? null, ...meta });
         return rpc(id, text(out));
       } catch (err) {
         const code = err instanceof ToolRefusal || err instanceof ProposalError ? (err as { code: string }).code : "failed";
-        await audit("refused", { reason: code });
+        await audit("refused", { reason: code, ...meta });
         return rpc(id, text({ error: code, message: String((err as Error)?.message ?? err).slice(0, 300) }, true));
       }
     }

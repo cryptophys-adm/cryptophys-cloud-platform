@@ -8,7 +8,7 @@
 // allowed only as CHATGPT_POLICY_ACTION on an allowed tool, and every other action (deploy, consensus.execute of any
 // action, recovery, registry, agent syscalls) is denied, whoever the subject is.
 
-export const CHATGPT_ALLOWED_TOOLS = Object.freeze(["task_create", "task_list", "task_get", "task_status", "reports_read", "approval_request", "task_cancel"] as const);
+export const CHATGPT_ALLOWED_TOOLS = Object.freeze(["task_create", "task_list", "task_get", "task_status", "reports_read", "approval_request", "task_cancel", "report_detail"] as const);
 export type ChatgptTool = (typeof CHATGPT_ALLOWED_TOOLS)[number];
 export const isChatgptTool = (v: unknown): v is ChatgptTool => typeof v === "string" && (CHATGPT_ALLOWED_TOOLS as readonly string[]).includes(v);
 /** The Policy Engine action a ChatGPT tool call is decided as (resource: the tool's name). */

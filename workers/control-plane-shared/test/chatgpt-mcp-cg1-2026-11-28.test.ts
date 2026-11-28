@@ -96,11 +96,12 @@ test("CG1-2. the Policy Engine: via chatgpt is denied every action but an allowe
   assert.ok(!(await evaluatePolicy(db as never, "deploy", "cryptophys-ai-kernel", {})).checks.some((c) => c.id === "chatgpt_client"));
 });
 
-test("CG1-3. the tools: exactly the seven, none approves, confirms, merges, deploys, or touches secrets, Access or trading", async () => {
+test("CG1-3. the tools: exactly the eight (CG1b added report_detail), none approves, confirms, merges, deploys, or touches secrets, Access or trading", async () => {
   const { env } = setup();
   const r = await call(kernel, env, rpcReq("tools/list"));
   const names = r.body.result.tools.map((t: any) => t.name);
   assert.deepEqual(names, [...CHATGPT_ALLOWED_TOOLS]);
+  assert.equal(names.length, 8);
   assert.deepEqual(CHATGPT_TOOLS.map((t) => t.name), [...CHATGPT_ALLOWED_TOOLS]);
   for (const n of names) assert.doesNotMatch(n, /approve|confirm|merge|deploy|secret|access|trade|live|mode|enable/);
   const unknown = await call(kernel, env, rpcReq("tools/call", { name: "set_agents_enabled", arguments: { enabled: true } }));
