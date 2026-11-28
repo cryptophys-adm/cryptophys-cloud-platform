@@ -147,6 +147,24 @@ test("CG1-5. task_list, task_get, task_status and reports_read read existing pri
   assert.equal(reps.isError, false, JSON.stringify(reps));
 });
 
+test("CG1-5b. reports_read: summary fields only, allow-listed kinds only; a price in a payload or subject never reaches ChatGPT (coordinator review)", async () => {
+  const { db, env } = setup();
+  const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  const ins = db.raw.prepare("INSERT INTO agent_reports (report_id, agent_id, kind, severity, subject, body_json, ai_status, decision_id, created_at) VALUES (?, ?, ?, 'info', ?, ?, 'deterministic', NULL, ?)");
+  ins.run("rpt_a", "supervisor", "platform_digest", "Platform digest", JSON.stringify({ price: 4095.5, note: "entry at 4095" }), at(1));
+  ins.run("rpt_b", "auditor", "audit_digest", "Sold near 4101", "{}", at(2));
+  ins.run("rpt_c", "xauusd-moderator", "xauusd_digest", "Council digest", JSON.stringify({ entry: 4090, lot: 0.1 }), at(3));
+  ins.run("rpt_d", "signal-analyst", "signal_digest", "Signals", "{}", at(4));
+  const r = await tool(env, "reports_read", { limit: 20 });
+  assert.equal(r.isError, false, JSON.stringify(r));
+  assert.deepEqual(r.reports.map((x: any) => x.report_id), ["rpt_a", "rpt_b"], "xauusd, signal and HUD digests are not readable");
+  assert.deepEqual(Object.keys(r.reports[0]).sort(), ["acknowledged", "agent_id", "created_at", "kind", "report_id", "severity", "subject"]);
+  assert.equal(r.reports[1].subject, "(subject withheld: not words only)");
+  const text = JSON.stringify(r);
+  for (const s of ["4095", "4101", "4090", "body", "payload", "evidence"]) assert.ok(!text.includes(s), s);
+  assert.equal((await tool(env, "reports_read", { kind: "xauusd_digest" })).error, "invalid_argument");
+});
+
 test("CG1-6. approval_request: every request reaches the owner by Telegram; only a waiting draft; nothing is approved", async () => {
   const { db, env, telegram } = setup();
   const t = await tool(env, "task_create", { kind: "repository_task", title: "A task", rationale: "A reason.", spec: "A spec." });

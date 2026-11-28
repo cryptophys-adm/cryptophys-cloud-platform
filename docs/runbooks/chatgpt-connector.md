@@ -14,3 +14,8 @@ ADR-0017, amendment 2026-11-28. The kernel side is code (`ai-kernel/src/chatgpt-
 7. **Check.** In ChatGPT, list the tools: exactly `task_create`, `task_list`, `task_get`, `task_status`, `reports_read`, `approval_request`, `task_cancel`. Create one test task and request approval: a Telegram notice arrives, and the draft waits on the Console's Proposals page for your click.
 
 Turning it off: remove `CHATGPT_ACCESS_AUD` (the path disappears) or the Access application.
+
+## What ChatGPT can see
+
+- Through `task_get` and `task_list`, ChatGPT sees typed proposals as Cerebrum stores them, including their titles, rationales and specs, plus councils and evolution intents with their next actor and last update. The owner accepted this on 2026-11-28 (the coordinator's review).
+- Through `reports_read`, it sees summary fields only: id, agent, kind, severity, subject and acknowledgement. Only the platform's `platform_digest`, `audit_digest` and `knowledge_audit` reports are included; signal, HUD and xauusd digests are excluded. A subject that is not words only is withheld, and a report's body never reaches ChatGPT.

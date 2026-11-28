@@ -24,7 +24,8 @@ import { TP_LIMITS, TP_SCHEMA, newProposalId, type TypedProposal } from "../../c
 import { isPolicyParameter } from "../../control-plane-shared/src/policy-params.ts";
 import { PROTOCOL_VERSION } from "./mcp.ts";
 import type { KernelHttpEnv } from "./kernel.ts";
-import { listReports } from "./reports.ts";
+/** The report kinds ChatGPT may read: the platform's reviewer and digest reports; never signal, HUD or xauusd digests. */
+export const CHATGPT_REPORT_KINDS = Object.freeze(["platform_digest", "audit_digest", "knowledge_audit"] as const);
 import { listCouncils } from "./council.ts";
 import { evolutionView, intentDetail } from "./evolution-view.ts";
 import { ProposalError, cancelChatgptDraft, insertDraft, listTypedProposals, readTypedProposal } from "./proposals.ts";
@@ -141,9 +142,26 @@ async function runTool(env: KernelHttpEnv, actor: string, tool: ChatgptTool, a: 
       throw new ToolRefusal("invalid_argument", "id is tp_ and 16 hex digits, or int_ and 12 hex digits");
     }
     case "reports_read": {
-      const kind = a.kind === undefined ? null : typeof a.kind === "string" && /^[a-z_]{1,40}$/.test(a.kind) ? a.kind : null;
-      if (a.kind !== undefined && kind === null) throw new ToolRefusal("invalid_argument", "kind is a report kind");
-      return await listReports(env.DB, { kind, limit: intOf(a.limit, 1, 20, 10) });
+      // The coordinator's review of CG1 (2026-11-28): summary fields only, from an explicit allowlist of report kinds
+      // (the platform's reviewer and digest reports, never a kind that carries trading numbers); never the body,
+      // payload or evidence; a subject that is not words only is withheld.
+      const kind = a.kind === undefined ? null : typeof a.kind === "string" && (CHATGPT_REPORT_KINDS as readonly string[]).includes(a.kind) ? a.kind : null;
+      if (a.kind !== undefined && kind === null) throw new ToolRefusal("invalid_argument", `kind is one of ${CHATGPT_REPORT_KINDS.join(", ")}`);
+      const kinds = kind ? [kind] : [...CHATGPT_REPORT_KINDS];
+      const rows = (await env.DB.prepare(
+        `SELECT r.report_id, r.agent_id, r.kind, r.severity, r.subject, r.created_at,
+           EXISTS (SELECT 1 FROM agent_report_acknowledgements k WHERE k.report_id = r.report_id) AS acknowledged
+         FROM agent_reports r WHERE r.kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`,
+      ).bind(...kinds, intOf(a.limit, 1, 20, 10)).all<{ report_id: string; agent_id: string; kind: string; severity: string; subject: string; created_at: string; acknowledged: number }>()).results;
+      return {
+        reports: rows.map((r) => {
+          const subject = typeof r.subject === "string" ? r.subject.slice(0, 200) : "";
+          return {
+            report_id: r.report_id, agent_id: r.agent_id, kind: r.kind, severity: r.severity, created_at: r.created_at, acknowledged: Boolean(r.acknowledged),
+            subject: subject && !textCarriesPrice(subject) && !secretInText(subject) ? subject : "(subject withheld: not words only)",
+          };
+        }),
+      };
     }
     case "approval_request": {
       const id = typeof a.proposal_id === "string" ? a.proposal_id : "";
