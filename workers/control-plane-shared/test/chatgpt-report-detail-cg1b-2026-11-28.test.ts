@@ -172,3 +172,12 @@ test("CG1b-5. the audit row: tool, report id, kind, bytes, truncated and outcome
   const all = JSON.stringify(rows(db, "SELECT * FROM audit_events"));
   assert.ok(!all.includes("Distinctive body words") && !all.includes(S.ghp), "the body never reaches the audit");
 });
+
+test("CG1b-6. a non-null value under a credential field is redacted, numbers included; booleans and look-alike counts stay (review 2026-11-28)", async () => {
+  const { redactSecrets } = await import("../src/secret-redact.ts");
+  const out = redactSecrets({ password: 123456, api_key: 42, pin: 1234, otp: "000111", token_count: 7, input_tokens: 9, has_token: true, secret_name: "MY_SECRET" });
+  const v = out.value as Record<string, unknown>;
+  assert.deepEqual([v.password, v.api_key, v.pin, v.otp], ["[redacted]", "[redacted]", "[redacted]", "[redacted]"]);
+  assert.deepEqual([v.token_count, v.input_tokens, v.has_token, v.secret_name], [7, 9, true, "MY_SECRET"]);
+  assert.equal(out.redactions, 4);
+});

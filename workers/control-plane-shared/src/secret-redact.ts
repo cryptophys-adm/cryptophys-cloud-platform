@@ -37,9 +37,9 @@ const TEXT_RULES: ReadonlyArray<{ re: RegExp; keep?: boolean }> = [
   { re: /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g },
 ];
 
-// A field whose name says it holds a credential: its value goes, whatever it is (a number or a boolean stays: a
+// A field whose name says it holds a credential: its value goes, whatever it is (only a boolean stays: a
 // count such as token_count is not a credential, and the name rule is exact, so input_tokens or secret_name pass).
-const CREDENTIAL_FIELD = /^(?:[a-z0-9]+_)*(?:password|passwd|secret|token|api_?key|private_?key|client_secret|access_key|authorization|cookie|set_cookie|bearer|oauth_store|secrets?_store)$/;
+const CREDENTIAL_FIELD = /^(?:[a-z0-9]+_)*(?:password|passwd|secret|token|api_?key|private_?key|client_secret|access_key|authorization|cookie|set_cookie|bearer|oauth_store|secrets?_store|pin|otp)$/;
 const STORE_FIELD = /^(?:[a-z0-9]+_)*(?:oauth_store|secrets?_store)$/;
 const fieldName = (k: string) => k.trim().toLowerCase().replace(/[-\s]+/g, "_");
 export const isCredentialField = (k: string) => CREDENTIAL_FIELD.test(fieldName(k));
@@ -69,7 +69,9 @@ export function redactSecrets(value: unknown): Redaction {
       const key = redactText(k); n += key.redactions;
       const f = fieldName(k);
       if (STORE_FIELD.test(f) && x !== null) { n += 1; o[key.text] = REDACTED; continue; }
-      if (CREDENTIAL_FIELD.test(f) && x !== null && typeof x !== "number" && typeof x !== "boolean" && x !== "") { n += 1; o[key.text] = REDACTED; continue; }
+      // Any non-null value under a credential field goes, numbers included (a numeric PIN or key); a boolean stays
+      // (has_token: true says nothing secret). The field match is exact, so token_count or input_tokens never match.
+      if (CREDENTIAL_FIELD.test(f) && x !== null && typeof x !== "boolean" && x !== "") { n += 1; o[key.text] = REDACTED; continue; }
       o[key.text] = walk(x, depth + 1);
     }
     return o;
