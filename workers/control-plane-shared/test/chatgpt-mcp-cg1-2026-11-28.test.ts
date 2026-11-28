@@ -258,3 +258,25 @@ test("CG1-11. the record: migration 0094 additive; the ADR-0017 amendment, the S
   for (const s of ["/mcp/chatgpt", "Managed OAuth", "7 days", "15 minutes", "CHATGPT_ACCESS_AUD", "ORCHESTRATOR_READ_IDENTITIES", "ChatGPT web", "localhost"]) assert.ok(rb.includes(s), s);
   assert.ok(!/workers\.dev|[a-z0-9-]+\.cloudflareaccess\.com/.test(rb + sec), "no account hostname");
 });
+
+test("CG1-12. a refusal on /mcp/chatgpt is logged with its reason and path only, never the email, subject or claims (2026-11-28)", async () => {
+  const { env } = setup();
+  const lines: string[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+  try {
+    const stranger = "someone.else@example.com";
+    const notOwner = await signAccessJwt({ aud: [CHATGPT_AUD], email: stranger });
+    const r = await call(kernel, env, rpcReq("tools/list", {}, notOwner));
+    assert.equal(r.status, 403);
+    const noToken = await call(kernel, env, rpcReq("tools/list", {}, null));
+    assert.equal(noToken.status, 403);
+  } finally {
+    console.warn = warn;
+  }
+  const refused = lines.map((l) => JSON.parse(l)).filter((l) => l.event === "chatgpt_refused" || (l.event === "access_denied" && l.client === "chatgpt"));
+  assert.deepEqual(refused.map((l) => [l.event, l.reason, l.path]), [["chatgpt_refused", "owner_required", "/mcp/chatgpt"], ["access_denied", "no_token", "/mcp/chatgpt"]]);
+  for (const l of lines) {
+    assert.ok(!/@|example\.com|sub|email|aud|iss|eyJ/.test(l.replace(/"(event|reason|path|client)":"[^"]*"/g, "")), `no identity in: ${l}`);
+  }
+});

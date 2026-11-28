@@ -90,7 +90,11 @@ export default {
     if (url.pathname === "/mcp/chatgpt") {
       const auth = await authenticateChatgpt(request, env);
       if (!auth.ok) return auth.response;
-      if (auth.identity.via !== "chatgpt" || !isOwner(auth.identity, env)) return errorResponse(403, "owner_required", "the ChatGPT connector signs in as the owner");
+      if (auth.identity.via !== "chatgpt" || !isOwner(auth.identity, env)) {
+        // The reason and the path only: never the email, the subject or any claim (the coordinator, 2026-11-28).
+        console.warn(JSON.stringify({ event: "chatgpt_refused", reason: auth.identity.via !== "chatgpt" ? "not_chatgpt" : "owner_required", path: "/mcp/chatgpt" }));
+        return errorResponse(403, "owner_required", "the ChatGPT connector signs in as the owner");
+      }
       return await handleChatgptMcp(request, env, actorOf(auth.identity));
     }
     const blocked = await accessGate(request, env);

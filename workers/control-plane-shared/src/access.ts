@@ -170,7 +170,10 @@ export async function authenticate(request: Request, env: AccessEnv): Promise<Au
 export async function authenticateChatgpt(request: Request, env: AccessEnv): Promise<Authentication> {
   if (!chatgptConfigured(env)) return { ok: false, response: denied(404, "not_found") };
   const token = request.headers.get("cf-access-jwt-assertion");
-  if (!token) return { ok: false, response: denied(403, "access_denied") };
+  if (!token) {
+    console.warn(JSON.stringify({ event: "access_denied", client: "chatgpt", reason: "no_token", path: "/mcp/chatgpt" }));
+    return { ok: false, response: denied(403, "access_denied") };
+  }
   const result = await verifyChatgptJwt(token, env);
   if (!result.ok) {
     console.warn(JSON.stringify({ event: "access_denied", client: "chatgpt", reason: result.reason }));
