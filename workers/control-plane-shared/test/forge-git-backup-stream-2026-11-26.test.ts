@@ -120,18 +120,25 @@ test("GS-1. the JS SHA-1 and SHA-256 equal node:crypto at every block boundary a
     }
   }
   assert.equal(await jsHasher("SHA-1").digest(), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-  // node has no crypto.DigestStream, so the default is the JS hasher; with one, the default writes to it.
-  assert.equal(typeof (globalThis.crypto as any).DigestStream, "undefined");
-  assert.ok(defaultHasher("SHA-1") instanceof Sha1);
-  const written: Uint8Array[] = [];
-  class FakeDigestStream { digest = Promise.resolve(new Uint8Array(32).fill(7).buffer); getWriter() { return { write: async (b: Uint8Array) => { written.push(b); }, close: async () => {} }; } }
-  (globalThis.crypto as any).DigestStream = FakeDigestStream;
-  try {
+  if (typeof (globalThis.crypto as any).DigestStream === "function") {
+    // workerd provides native crypto.DigestStream: defaultHasher uses it instead of the JS fallback.
     const h = defaultHasher("SHA-256");
+    assert.ok(!(h instanceof Sha256));
     await h.update(Uint8Array.of(1, 2));
-    assert.equal(await h.digest(), "07".repeat(32));
-    assert.deepEqual(written, [Uint8Array.of(1, 2)]);
-  } finally { delete (globalThis.crypto as any).DigestStream; }
+    assert.equal(await h.digest(), sha("sha256", Uint8Array.of(1, 2)));
+  } else {
+    // node has no crypto.DigestStream, so the default is the JS hasher; with one, the default writes to it.
+    assert.ok(defaultHasher("SHA-1") instanceof Sha1);
+    const written: Uint8Array[] = [];
+    class FakeDigestStream { digest = Promise.resolve(new Uint8Array(32).fill(7).buffer); getWriter() { return { write: async (b: Uint8Array) => { written.push(b); }, close: async () => {} }; } }
+    (globalThis.crypto as any).DigestStream = FakeDigestStream;
+    try {
+      const h = defaultHasher("SHA-256");
+      await h.update(Uint8Array.of(1, 2));
+      assert.equal(await h.digest(), "07".repeat(32));
+      assert.deepEqual(written, [Uint8Array.of(1, 2)]);
+    } finally { delete (globalThis.crypto as any).DigestStream; }
+  }
 });
 
 test("GS-2. the streamed backup writes git's own bundle byte for byte, in parts; D1 and the audit record it; the verify passes", async () => {
