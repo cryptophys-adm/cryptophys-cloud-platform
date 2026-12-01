@@ -45,7 +45,7 @@ export async function evolutionView(db: D1Database, now = Date.now()): Promise<R
   try {
     const intents = await db.prepare(
       `SELECT intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at,
-         assignee, expires_at, close_code
+         assignee, expires_at, close_code, task_mode
        FROM evolution_intents_v2 ORDER BY created_at DESC, rowid DESC LIMIT ${LIST_LIMIT}`,
     ).all<Record<string, unknown>>();
     const evolutions = await db.prepare(
@@ -70,7 +70,7 @@ export async function evolutionView(db: D1Database, now = Date.now()): Promise<R
       counts: Object.fromEntries(counts.results.map((c) => [c.state, Number(c.n)])),
       intents: intents.results.map(({ origin_json, evidence_refs_json, ...r }) => ({
         ...r, origin: parse(origin_json, {}), evidence_refs: parse(evidence_refs_json, []),
-        ...nextActor(r as { state: string; assignee: string | null; updated_at: string; target_repo: string }, now),
+        ...nextActor(r as { state: string; assignee: string | null; updated_at: string; target_repo: string; task_mode: string | null }, now),
         last_update: last.get(`intent:${String(r.intent_id)}`) ?? null,
       })),
       evolutions: evolutions.results.map(({ files_json, refusals_json, ...r }) => ({ ...r, files: parse(files_json, []), refusals: parse(refusals_json, []) })),
@@ -136,7 +136,7 @@ export async function intentDetail(db: D1Database, intentId: string, now = Date.
   try {
     const r = await db.prepare(
       `SELECT intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at,
-         assignee, expires_at, close_code FROM evolution_intents_v2 WHERE intent_id = ?`,
+         assignee, expires_at, close_code, task_mode FROM evolution_intents_v2 WHERE intent_id = ?`,
     ).bind(intentId).first<Record<string, unknown>>();
     if (!r) return null;
     const ev = await db.prepare(
@@ -146,7 +146,7 @@ export async function intentDetail(db: D1Database, intentId: string, now = Date.
     const { origin_json, evidence_refs_json, ...rest } = r;
     return {
       available: true,
-      intent: { ...rest, origin: parse(origin_json, {}), evidence_refs: parse(evidence_refs_json, []), ...nextActor(r as { state: string; assignee: string | null; updated_at: string; target_repo: string }, now) },
+      intent: { ...rest, origin: parse(origin_json, {}), evidence_refs: parse(evidence_refs_json, []), ...nextActor(r as { state: string; assignee: string | null; updated_at: string; target_repo: string; task_mode: string | null }, now) },
       history: ev.results.map(step),
     };
   } catch (err) {

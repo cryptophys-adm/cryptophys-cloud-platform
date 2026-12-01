@@ -300,6 +300,14 @@ Owner, 2026-11-28, to the coordinator: "sementara B dulu, setelah xauusd settle 
 - **Readers (CB3).** xauusd's AI Worker reads `policy/` and `ledger/` (the Forge entrypoint `CouncilPolicyRpc`), and Aether reads `ledger/` only (`CouncilLedgerRpc`), at main, read only: the entrypoint a binding names is the scope, never a value in the request. Their binding lines are their repositories' changes. xauusd never writes.
 - **Later (planned, not built).** Once xauusd is settled and independent of GitHub, ADR-0018 X1/X2 reopen for xauusd: its code moves to the Forge, and the remaining improvements go through Cerebrum. Until then the Dynamic Workers budget hold of 2026-11-25 stays.
 
+### 14. Amendment 2026-12-01: what an intent asks for (#328, task_mode)
+
+Owner, 2026-12-01, on the #328 design: "jalankan sesuai rekomendasimu" (go with your recommendation). #328 found that `pickIntent` took any queued platform intent, so a read-only investigation filed as a repository task (int_b7636c90e2b7) reached the plan step; that refusal stays as it is.
+
+- **The mode (migration 0095).** `evolution_intents_v2.task_mode` is `code_change`, `read_only` or NULL (not stated). The evolver takes only `code_change`, unassigned or assigned to it; anything else stays queued, and `nextActor` names the orchestrator (or the owner).
+- **Who states it.** Council and inventory intake for the platform: `code_change`. A confirmed repository task: its `params.task_mode` when given; otherwise `code_change` from the Console, and NULL from ChatGPT (`task_create` gains an optional `task_mode`), so an unstated ChatGPT task never reaches code.
+- **The owner's three answers (the recommendation).** (1) Read-only work stays isolated: no Supervisor dispatch, no new worker. (2) `task_create` takes an optional `task_mode`; without it the evolver never takes the task. (3) No repair retry yet: `planTask` and `writeTask` first say which rule failed (`diagnose`: `files_missing`, `files_count`, `files_invalid_path`, `approach_missing`, `no_known_path`; `title_missing`, `edits_missing`, `edits_count`, `edit_path_missing`, `edit_shape`), never the output.
+
 ## Consequences
 
 - **Gained.** The platform can turn a measured need into a verified, merged, deployed and measured change without a person in the loop. Every step is in the audit chain, and a change that does not make it fitter is undone automatically.

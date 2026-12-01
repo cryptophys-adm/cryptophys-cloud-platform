@@ -11,7 +11,7 @@
 // since HAIC H3c, a reject reason into the corrections ledger, through corrections.ts).
 import { appendAuditEvent } from "../../control-plane-shared/src/audit.ts";
 import type { D1Database } from "../../control-plane-shared/src/types.ts";
-import { DRAFT_WINDOW_MS, HANDOFF_PATH, TP_SCHEMA, isProposalId, validateTypedProposal, whatHappens, type TpKind, type TypedProposal } from "../../control-plane-shared/src/typed-proposal.ts";
+import { DRAFT_WINDOW_MS, HANDOFF_PATH, TP_SCHEMA, isProposalId, validateTypedProposal, whatHappens, TASK_MODES, type TaskMode, type TpKind, type TypedProposal } from "../../control-plane-shared/src/typed-proposal.ts";
 import { proposalRef, proposalSubject, recordRejectReason } from "./corrections.ts";
 
 export class ProposalError extends Error {
@@ -27,6 +27,7 @@ const audit = (db: D1Database, type: string, actor: string, id: string, outcome:
 export interface ProposalRow {
   proposal_id: string; kind: TpKind; state: string; title: string; origin_source: string; origin_ref: string; body_json: string; created_by: string;
   created_at: string; updated_at: string; expires_at: string; decided_by: string | null; decided_at: string | null; handoff_path: string | null; handoff_ref: string | null; reason: string | null;
+  via?: string | null;
 }
 const present = (r: ProposalRow) => {
   let body: TypedProposal | null = null;
@@ -98,7 +99,7 @@ async function setState(db: D1Database, id: string, state: string, fields: { dec
 }
 
 /** The hand-off of a confirmed proposal, by kind. Returns the new state. */
-async function handOff(db: D1Database, tp: TypedProposal, actor: string, now: number): Promise<{ state: string; ref: string | null; reason: string }> {
+async function handOff(db: D1Database, tp: TypedProposal, actor: string, now: number, via: string | null = null): Promise<{ state: string; ref: string | null; reason: string }> {
   if (tp.kind === "policy_parameter") {
     return { state: "handoff_pending", ref: null, reason: "the Supervisor proposes set_policy_parameter at its next cycle" };
   }
@@ -108,10 +109,14 @@ async function handOff(db: D1Database, tp: TypedProposal, actor: string, now: nu
   const intent = `int_${hex12()}`;
   const origin = JSON.stringify({ typed_proposal: tp.proposal_id, origin: tp.origin, kind: tp.kind, confirmed_by: actor });
   if (tp.kind === "repository_task") {
-    await db.prepare(`INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, created_at, updated_at)
-      VALUES (?, 'owner', ?, ?, 'platform', ?, ?, ?, 'queued', 'confirmed by the owner (typed proposal)', ?, ?)`)
-      .bind(intent, tp.proposal_id, origin, tp.title.slice(0, 300), String(tp.params.spec).slice(0, 8192), JSON.stringify(tp.evidence_refs), iso(now), iso(now)).run();
-    return { state: "handed_off", ref: intent, reason: `evolution intent ${intent}, queued for the evolver` };
+    // #328 (migration 0095): the stated mode wins. Unstated, a Console task is a code change (the Console's repository
+    // task is "for the evolver"); a ChatGPT task stays NULL, so the evolver never takes it (fail closed).
+    const mode: TaskMode | null = TASK_MODES.includes(tp.params.task_mode as TaskMode) ? tp.params.task_mode as TaskMode : via === "chatgpt" ? null : "code_change";
+    await db.prepare(`INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, created_at, updated_at, task_mode)
+      VALUES (?, 'owner', ?, ?, 'platform', ?, ?, ?, 'queued', 'confirmed by the owner (typed proposal)', ?, ?, ?)`)
+      .bind(intent, tp.proposal_id, origin, tp.title.slice(0, 300), String(tp.params.spec).slice(0, 8192), JSON.stringify(tp.evidence_refs), iso(now), iso(now), mode).run();
+    return { state: "handed_off", ref: intent, reason: mode === "code_change" ? `evolution intent ${intent}, queued for the evolver`
+      : `evolution intent ${intent}, queued ${mode === "read_only" ? "read-only" : "with no stated mode"}: the evolver does not take it; the orchestrator or the owner does` };
   }
   // shadow_arm: xauusd pulls it through council.decisions.read; the draft travels in the update's refs (flat, no price).
   await db.prepare(`INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, created_at, updated_at)
@@ -146,7 +151,7 @@ export async function decideProposal(db: D1Database, actor: string, id: string, 
   if (errors.length || tp.schema !== TP_SCHEMA) throw new ProposalError(422, "invalid_proposal", errors.join(", "));
   await setState(db, id, "confirmed", { decided_by: actor, reason }, now);
   await audit(db, "confirmed", actor, id, "confirmed", { kind: tp.kind, path: HANDOFF_PATH[tp.kind], reason });
-  const h = await handOff(db, tp, actor, now);
+  const h = await handOff(db, tp, actor, now, row.via ?? null);
   await setState(db, id, h.state, { handoff_path: HANDOFF_PATH[tp.kind], handoff_ref: h.ref, reason: h.reason }, now);
   await audit(db, h.state === "handed_off" ? "handed_off" : "handoff_pending", actor, id, h.state, { kind: tp.kind, path: HANDOFF_PATH[tp.kind], ref: h.ref });
   return readTypedProposal(db, id);

@@ -173,9 +173,11 @@ export async function intakeCouncil(db: D1Database, now = Date.now()): Promise<I
     // queued_external (an assignee) carries its freshness; any other intent has none (NULL never expires).
     const expires_at = t.assignee ? new Date(now + FRESH_MS).toISOString() : null;
     const inserted = await db.prepare(
-      `INSERT OR IGNORE INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at${t.assignee ? ", assignee, expires_at" : ""})
-       VALUES (?, 'council', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?${t.assignee ? ", ?, ?" : ""})`,
-    ).bind(intent_id, source_ref, JSON.stringify(origin), t.target_repo, t.title, t.spec, JSON.stringify(t.evidence_refs), t.state, t.reason, at, at, ...(t.assignee ? [t.assignee, expires_at] : [])).run();
+      `INSERT OR IGNORE INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at, task_mode${t.assignee ? ", assignee, expires_at" : ""})
+       VALUES (?, 'council', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?${t.assignee ? ", ?, ?" : ""})`,
+    // #328: a council task for the platform is a code change for the evolver; an external one is its worker's (no mode).
+    ).bind(intent_id, source_ref, JSON.stringify(origin), t.target_repo, t.title, t.spec, JSON.stringify(t.evidence_refs), t.state, t.reason, at, at,
+      t.target_repo === PLATFORM_REPO ? "code_change" : null, ...(t.assignee ? [t.assignee, expires_at] : [])).run();
     if (!inserted.meta?.changes) continue; // the same proposal in two reports of one batch: recorded once
     // The return path names queued_external for an assigned task (the intent's own state is waiting_external).
     const label = t.assignee ? QUEUED_EXTERNAL : t.state;
@@ -222,8 +224,8 @@ export async function intakeInventory(db: D1Database, now = Date.now()): Promise
     }
     const intent_id = `int_${hex12()}`;
     const inserted = await db.prepare(
-      `INSERT OR IGNORE INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at)
-       VALUES (?, 'inventory', ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL, ?, ?)`,
+      `INSERT OR IGNORE INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, state_reason, evolution_id, created_at, updated_at, task_mode)
+       VALUES (?, 'inventory', ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL, ?, ?, 'code_change')`,
     ).bind(intent_id, source_ref, JSON.stringify({ metric: f.metric, subject: f.worker }), PLATFORM_REPO,
       `${f.metric.replace(/_/g, " ")}: ${f.worker}`.slice(0, TITLE_MAX), f.detail.slice(0, SPEC_MAX), JSON.stringify([ref]), at, at).run();
     if (!inserted.meta?.changes) continue;

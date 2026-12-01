@@ -40,8 +40,8 @@ export const APPROVAL_EVENT = "chatgpt.approval_requested";
 const str = (description: string, maxLength: number) => ({ type: "string", description, maxLength });
 interface Tool { name: ChatgptTool; description: string; inputSchema: JsonObject; args: readonly string[] }
 export const CHATGPT_TOOLS: readonly Tool[] = Object.freeze([
-  { name: "task_create", args: ["kind", "title", "rationale", "spec", "target", "value"], description: "Create a task as a typed proposal draft for the owner to confirm in the Console: kind repository_task (a spec for the platform repository) or policy_parameter (a council-adjustable Policy Engine parameter and its value). Words only, never a price.",
-    inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["repository_task", "policy_parameter"] }, title: str("short title", TP_LIMITS.title), rationale: str("why", TP_LIMITS.rationale), spec: str("what to build (repository_task)", 4000), target: str("the policy parameter (policy_parameter)", 80), value: { type: "integer" } }, required: ["kind", "title", "rationale"] } },
+  { name: "task_create", args: ["kind", "title", "rationale", "spec", "task_mode", "target", "value"], description: "Create a task as a typed proposal draft for the owner to confirm in the Console: kind repository_task (a spec for the platform repository; task_mode code_change for the evolver, read_only for an investigation that changes nothing; without task_mode the evolver never takes it) or policy_parameter (a council-adjustable Policy Engine parameter and its value). Words only, never a price.",
+    inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["repository_task", "policy_parameter"] }, title: str("short title", TP_LIMITS.title), rationale: str("why", TP_LIMITS.rationale), spec: str("what to build (repository_task)", 4000), task_mode: { type: "string", enum: ["code_change", "read_only"] }, target: str("the policy parameter (policy_parameter)", 80), value: { type: "integer" } }, required: ["kind", "title", "rationale"] } },
   { name: "task_list", args: ["via", "limit"], description: "List typed proposals (optionally only those ChatGPT made), councils and evolution intents with their next actor.",
     inputSchema: { type: "object", properties: { via: { type: "string", enum: ["chatgpt", "any"] }, limit: { type: "integer", minimum: 1, maximum: 50 } } } },
   { name: "task_get", args: ["id"], description: "One typed proposal (tp_...) or evolution intent (int_...) with its history.", inputSchema: { type: "object", properties: { id: str("tp_... or int_...", 40) }, required: ["id"] } },
@@ -168,9 +168,10 @@ async function runTool(env: KernelHttpEnv, actor: string, tool: ChatgptTool, a: 
       const base = { schema: TP_SCHEMA as typeof TP_SCHEMA, proposal_id: newProposalId(), title, rationale, measurement: null, origin: { source: "chat" as const, ref: `chatgpt:${actor}`.slice(0, 200) }, evidence_refs: [], requires: ["owner_confirm"] };
       if (kind === "repository_task") {
         if (a.target !== undefined || a.value !== undefined) throw new ToolRefusal("invalid_argument", "a repository_task takes a spec, not a target or a value");
-        tp = { ...base, kind, target: "platform", params: { spec: words(a.spec, "spec", 4000, true)! } };
+        if (a.task_mode !== undefined && a.task_mode !== "code_change" && a.task_mode !== "read_only") throw new ToolRefusal("invalid_argument", "task_mode is code_change or read_only");
+        tp = { ...base, kind, target: "platform", params: { spec: words(a.spec, "spec", 4000, true)!, ...(a.task_mode !== undefined ? { task_mode: a.task_mode } : {}) } };
       } else {
-        if (a.spec !== undefined) throw new ToolRefusal("invalid_argument", "a policy_parameter takes a target and a value, not a spec");
+        if (a.spec !== undefined || a.task_mode !== undefined) throw new ToolRefusal("invalid_argument", "a policy_parameter takes a target and a value, not a spec or a task_mode");
         const target = typeof a.target === "string" ? a.target : "";
         if (!isPolicyParameter(target)) throw new ToolRefusal("invalid_argument", "target is a council-adjustable policy parameter");
         tp = { ...base, kind, target, params: { value: a.value } };

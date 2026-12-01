@@ -302,7 +302,8 @@ test("CB1-10. the record: ADR-0014 §13 cites the owner, the manifest lists C4 t
   const m = JSON.parse(read("architecture/adr/progress/0014.json"));
   assert.deepEqual(m.phases.filter((p: any) => ["C4", "C5", "C6"].includes(p.id)).map((p: any) => [p.id, p.evidence.kind]), [["C4", "audit_event"], ["C5", "audit_event"], ["C6", "not_measurable_yet"]]);
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \((?:[^\n]*; )?council repository, 2026-11-28 \(owner: "sementara B dulu/);
+  // 2026-12-01: the entry rotated out of line 5 into docs/ssot-history (2026-12-01-02); either place counts.
+  assert.match(lastReviewedRecord(), /(?:\(|; )council repository, 2026-11-28 \(owner: "sementara B dulu/);
   assert.ok(ssot.includes("- **Council repository** (owner, 2026-11-28"));
 });
 
