@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { migratedDb } from "./harness.ts";
+import { lastReviewedRecord, migratedDb } from "./harness.ts";
 import { FLUSH, ZERO_SHA, pktLine } from "../../forge/src/merge.ts";
 import { commitObject, gitObject, treeBody } from "../../forge/src/evolution.ts";
 import {
@@ -584,7 +584,8 @@ test("CB2b-6. the record: migration 0093 is additive; ADR-0014 §13, manifest C5
   const c5 = JSON.parse(read("architecture/adr/progress/0014.json")).phases.find((p: any) => p.id === "C5");
   assert.deepEqual([c5.evidence.kind, c5.evidence.event_type], ["audit_event", "forge.council_allowlist_merged"]);
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \(council allowlist gate, 2026-11-28 /);
+  // 2026-12-01: newer entries go first; the CB2b entry stays in line 5 (or, once rotated, in docs/ssot-history).
+  assert.match(lastReviewedRecord(), /(?:\(|; )council allowlist gate, 2026-11-28 /);
   assert.ok(ssot.includes("- **Council allowlist gate** (CB2b, 2026-11-28"));
 });
 

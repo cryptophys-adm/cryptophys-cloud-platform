@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { APPROVER_EMAIL, APPROVER_JWT, CI_CLIENT_ID, OPERATOR_EMAIL, OPERATOR_JWT, baseEnv, call, migratedDb, req } from "./harness.ts";
+import { APPROVER_EMAIL, APPROVER_JWT, CI_CLIENT_ID, OPERATOR_EMAIL, OPERATOR_JWT, baseEnv, call, lastReviewedRecord, migratedDb, req } from "./harness.ts";
 import kernel from "../../ai-kernel/src/index.ts";
 import { intakeCouncil } from "../../ai-kernel/src/evolution-intake.ts";
 import { expireExternalIntents, progressExternalIntent } from "../../ai-kernel/src/evolution-progress.ts";
@@ -91,6 +91,7 @@ test("EA3. wiring: the kernel lists the route; the Console forwards it and the p
   for (const s of ['aria-label="External intents"', 'aria-label="Archive"', "kernel.intent_progress", "kernel.intent\"", "i.next_actor", "last_update", "Start", "Merged", "Deployed", "Refuse", "noteRequired: true", "queued_external"]) assert.ok(page.includes(s), s);
   assert.ok(!/next_actor\s*[:=]\s*["']/.test(page), "the Console renders next_actor; it never derives it");
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \((?:[^\n]*; )?external intents console, 2026-11-28 \(owner: "Ya Kerjakan"/);
+  // 2026-12-01: the entry rotated out of line 5 into docs/ssot-history (2026-12-01-01); either place counts.
+  assert.match(lastReviewedRecord(), /(?:\(|; )external intents console, 2026-11-28 \(owner: "Ya Kerjakan"/);
   assert.ok(ssot.includes("- **External intents and the Archive** (owner, 2026-11-28") && ssot.includes("GET /v1/evolution/intents/{id}"));
 });

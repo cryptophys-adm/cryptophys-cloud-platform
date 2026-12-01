@@ -89,7 +89,7 @@ export function ciPreviewOf(key: "d1" | "kv" | "r2" | "queues", item: { id: stri
  * Storage owned by an external organ (2026-11-17). The xauusd and Aether repositories bind their own KV, D1, R2 and
  * queues in their own wrangler files, so no wrangler.toml of this repository does, and they were reported as
  * undeclared_resource. The census reads an external organ's DNA over RPC, and its summary keeps no storage, so this
- * reviewed list names each resource with its source, as read from the organ's main: xauusd 5c64075 and Aether f7b332e,
+ * reviewed list names each resource with its source, as read from the organ's main: xauusd 5c64075 (its KV re-read at 253e67d on 2026-12-01) and Aether f7b332e,
  * whose organism.json also declares storage.d1 aether-knowledge. The CI preview resources above are the xauusd organ's
  * as well. A KV namespace or D1 database matches by its id, the config's, or its name on the account; R2 and queues by name.
  */
@@ -99,7 +99,10 @@ export const ORGAN_RESOURCES: readonly OrganResource[] = Object.freeze([
   { origin: "xauusd", resource: "kv", name: "xauusd-signal-cache", id: "4ada6196de5a4000a28a047bf6b30ff3", source: `${XAUUSD_REPO} wrangler.jsonc (SIGNAL_CACHE) and market-data-ingestion/wrangler.jsonc (MARKET_DATA_CACHE)` },
   { origin: "xauusd", resource: "kv", name: "xauusd-webhook-buffer", id: "a7ceeae9a1d2471980e2bc71cb38e041", source: `${XAUUSD_REPO} wrangler.jsonc (WEBHOOK_BUFFER)` },
   { origin: "xauusd", resource: "kv", name: "xauusd-knowledge-base", id: "f611edadb19c4260a111eb5796f2fba7", source: `${XAUUSD_REPO} wrangler.jsonc (KNOWLEDGE_BASE)` },
-  { origin: "xauusd", resource: "kv", name: "xauusd-fundamental-news-oauth", id: "a1c0f1055bd1434192d681a45866614d", source: `${XAUUSD_REPO} fundamental-news-ingestion/wrangler.jsonc (OAUTH_STORE)` },
+  // TV exit (2026-12-01): OAUTH_STORE is unbound since xauusd TV-exit #7 (xauusd#714, 2026-11-30); the namespace stays
+  // the organ's until the owner decides on it (no data is deleted here). Its news:shadow:* keys moved to NEWS_SHADOW.
+  { origin: "xauusd", resource: "kv", name: "xauusd-fundamental-news-oauth", id: "a1c0f1055bd1434192d681a45866614d", source: `${XAUUSD_REPO} fundamental-news-ingestion/wrangler.jsonc (OAUTH_STORE until TV-exit #7, xauusd#714)` },
+  { origin: "xauusd", resource: "kv", name: "xauusd-news-shadow", id: "cd8df396d48f4d3a923b5b68aad0271a", source: `${XAUUSD_REPO} fundamental-news-ingestion/wrangler.jsonc (NEWS_SHADOW, TV-exit #4)` },
   { origin: "xauusd", resource: "r2", name: "xauusd-room-transcripts", source: `${XAUUSD_REPO} wrangler.jsonc (ROOM_TRANSCRIPTS)` },
   { origin: "xauusd", resource: "queues", name: "xauusd-webhook-events", source: `${XAUUSD_REPO} wrangler.jsonc (queues.producers XAUUSD_EVENTS, queues.consumers)` },
   { origin: "xauusd", resource: "queues", name: "xauusd-webhook-events-dlq", source: `${XAUUSD_REPO} wrangler.jsonc (dead_letter_queue of xauusd-webhook-events)` },

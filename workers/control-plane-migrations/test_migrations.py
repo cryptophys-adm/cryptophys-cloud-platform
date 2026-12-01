@@ -1239,3 +1239,34 @@ assert "ALTER TABLE MODEL_ROUTER_STATE_0091 RENAME TO MODEL_ROUTER_STATE" in mrs
 assert not re.search(r"\b(DELETE|UPDATE)\b", mrs_code), "0091 copies rows; it deletes and updates none"
 assert "MODEL_ROUTER." not in mrs_code, "no migration grants the model router capabilities"
 print("PASS: 0091 model_router_systems (per-system switches: the 0090 row kept as Cerebrum's, off_paid moved to the global stop, CTA and xauusd seeded off, CHECKs hold, audit trail untouched)")
+
+# Migration 0095 (TV exit, 2026-12-01): xauusd-fundamental-news-ingestion's label only. The row that still carries the
+# 0004 label gets the news-ingestion display name and purpose; status, versions and every other row stay; a second
+# run changes nothing.
+tvx_db = sqlite3.connect(":memory:")
+tvx_db.execute("PRAGMA foreign_keys = ON")
+for migration in sorted(ROOT.glob("*.sql")):
+    if migration.name < "0095_":
+        tvx_db.executescript(migration.read_text(encoding="utf-8"))
+tvx_cols = "service_id, display_name, environment, status, desired_version, observed_version, metadata_json, created_at, updated_at"
+tvx_before = {r[0]: r for r in tvx_db.execute(f"SELECT {tvx_cols} FROM service_registry ORDER BY service_id")}
+assert tvx_before["xauusd-fundamental-news-ingestion"][1] == "XAUUSD TradingView MCP Gateway", "0004 seeded the old label"
+tvx_sql = (ROOT / "0095_xauusd_news_ingestion_label.sql").read_text(encoding="utf-8")
+tvx_db.executescript(tvx_sql)
+tvx_after = {r[0]: r for r in tvx_db.execute(f"SELECT {tvx_cols} FROM service_registry ORDER BY service_id")}
+assert set(tvx_after) == set(tvx_before), "0095 adds and removes no row"
+assert {k: v for k, v in tvx_after.items() if k != "xauusd-fundamental-news-ingestion"} == {k: v for k, v in tvx_before.items() if k != "xauusd-fundamental-news-ingestion"}, "0095 changes one row only"
+old_row, new_row = tvx_before["xauusd-fundamental-news-ingestion"], tvx_after["xauusd-fundamental-news-ingestion"]
+assert new_row[1] == "XAUUSD News Ingestion (RSS/GDELT)", new_row[1]
+assert new_row[2:6] == old_row[2:6], "environment, status and versions are unchanged"
+old_meta, new_meta = json.loads(old_row[6]), json.loads(new_row[6])
+assert "RSS feeds and GDELT" in new_meta["purpose"] and "TradingView gateway was retired" in new_meta["purpose"], new_meta["purpose"]
+assert {k: v for k, v in new_meta.items() if k != "purpose"} == {k: v for k, v in old_meta.items() if k != "purpose"}, "only metadata_json.purpose changes"
+assert new_row[7:9] == old_row[7:9], "created_at and updated_at (the Drift Detector's last-seen heartbeat) are kept"
+tvx_db.executescript(tvx_sql)
+assert tvx_db.execute(f"SELECT {tvx_cols} FROM service_registry WHERE service_id = 'xauusd-fundamental-news-ingestion'").fetchone() == new_row, "a second run changes nothing"
+tvx_code = "\n".join(line.split("--", 1)[0] for line in tvx_sql.splitlines()).upper()
+assert not re.search(r"\b(DELETE|DROP|INSERT|ALTER)\b", tvx_code), "0095 only updates"
+assert tvx_code.count("UPDATE SERVICE_REGISTRY") == 1 and "WHERE SERVICE_ID = 'XAUUSD-FUNDAMENTAL-NEWS-INGESTION'" in tvx_code
+tvx_db.close()
+print("PASS: 0095 xauusd_news_ingestion_label (one row relabelled from the TradingView gateway to RSS/GDELT news ingestion, nothing else changes, idempotent)")
