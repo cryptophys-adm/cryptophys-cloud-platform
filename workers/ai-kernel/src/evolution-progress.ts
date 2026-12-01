@@ -170,7 +170,8 @@ export async function progressExternalIntent(db: D1Database, who: ProgressActor,
   const expires_at = freshnessApplies(to, row.assignee) ? new Date(now + FRESH_MS).toISOString() : null;
   const close_code: CloseCode | null = to === "refused" ? "refused" : to === "closed" ? "completed" : null;
   const reason = note ?? to;
-  const refs = { intent_id: intentId, ...(ref ?? {}), ...(row.assignee ? { assignee: row.assignee } : {}), ...(close_code ? { close_code } : {}) };
+  // #327: expires_at rides along while the freshness applies, so the return path (Nexus's chainOf) sees the deadline.
+  const refs = { intent_id: intentId, ...(ref ?? {}), ...(row.assignee ? { assignee: row.assignee } : {}), ...(expires_at ? { expires_at } : {}), ...(close_code ? { close_code } : {}) };
   try {
     await appendAuditEventWithMutation(
       db,

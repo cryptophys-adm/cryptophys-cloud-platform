@@ -72,7 +72,8 @@ test("EP1. intake: a council-chosen task (topic approved by the owner, a session
   assert.deepEqual([i.state, i.state_reason, i.assignee, i.expires_at], ["waiting_external", "queued_external", "xauusd-worker", new Date(NOW + FRESH_MS).toISOString()]);
   const origin = JSON.parse(i.origin_json);
   assert.deepEqual([origin.chosen_by, origin.topic_approved_by, origin.session_id], ["council", "owner:owner@example.com", TASK.session_id]);
-  assert.deepEqual(ups(db).map((u) => [u.state, u.reason, JSON.parse(u.refs_json)]), [["queued_external", "assigned to xauusd-worker", { intent_id: id, assignee: "xauusd-worker" }]]);
+  // 2026-12-01 (#327, Nexus chainOf): the first return-path row also carries the deadline.
+  assert.deepEqual(ups(db).map((u) => [u.state, u.reason, JSON.parse(u.refs_json)]), [["queued_external", "assigned to xauusd-worker", { intent_id: id, assignee: "xauusd-worker", expires_at: new Date(NOW + FRESH_MS).toISOString() }]]);
   // The owner approves or rejects the topic only; without the topic's approval or the session, the task is rejected.
   for (const [body, reason] of [
     [{ ...TASK, topic_approved_by: undefined }, "topic_not_owner_approved"],
@@ -401,4 +402,20 @@ test("EP15. the return path carries queued_external, every progress state, refus
   assert.deepEqual(c.at(-1).state, "refused");
   assert.deepEqual([c.at(-1).reason, c.at(-1).refs.close_code], ["superseded by another council task", "refused"]);
   assert.equal(c.length, 2, "each transition once");
+});
+
+test("EP16. #327: the return path carries expires_at while the freshness applies (queued_external, in_progress), and council.decisions.read passes it on", async () => {
+  const { db, id } = await queued();
+  const before = await readCouncilDecisions({ DB: db }, MOD, {});
+  assert.equal((before.updates as any[])[0].refs.expires_at, new Date(NOW + FRESH_MS).toISOString(), "queued_external");
+  const r = await progress(db, id, { state: "in_progress", note: "picked up" });
+  assert.equal(r.status, 200);
+  const deadline = intent(db, id).expires_at;
+  assert.ok(deadline, "in_progress refreshes the deadline");
+  assert.equal(JSON.parse(ups(db).at(-1).refs_json).expires_at, deadline, "the row carries the intent's own deadline");
+  const out = await readCouncilDecisions({ DB: db }, MOD, { cursor: before.next_cursor });
+  assert.equal((out.updates as any[])[0].refs.expires_at, deadline, "council.decisions.read keeps it");
+  // proposed waits on review or the owner: no deadline, so none in the refs.
+  assert.equal((await progress(db, id, { state: "proposed", ref: PR })).status, 200);
+  assert.equal("expires_at" in JSON.parse(ups(db).at(-1).refs_json), false);
 });

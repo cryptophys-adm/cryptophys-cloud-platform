@@ -181,7 +181,7 @@ export async function intakeCouncil(db: D1Database, now = Date.now()): Promise<I
     const label = t.assignee ? QUEUED_EXTERNAL : t.state;
     if (t.proposal_id) {
       await db.prepare("INSERT INTO evolution_updates_v2 (update_id, intent_id, origin, proposal_id, state, reason, refs_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(`evu_${crypto.randomUUID()}`, intent_id, COUNCIL_ORIGIN, t.proposal_id, label, t.assignee ? `assigned to ${t.assignee}` : t.reason, JSON.stringify(t.assignee ? { intent_id, assignee: t.assignee } : { intent_id }), at).run();
+        .bind(`evu_${crypto.randomUUID()}`, intent_id, COUNCIL_ORIGIN, t.proposal_id, label, t.assignee ? `assigned to ${t.assignee}` : t.reason, JSON.stringify(t.assignee ? { intent_id, assignee: t.assignee, expires_at } : { intent_id }), at).run();
     }
     await audit(db, intent_id, label, { source: "council", source_ref, report_id: r.report_id, agent_id: r.agent_id, target_repo: t.target_repo, state: t.state, reason: t.reason, assignee: t.assignee, expires_at, chosen_by: t.origin.chosen_by ?? null });
     out.push({ intent_id, source: "council", source_ref, state: label, reason: t.reason, outcome: "recorded" });
