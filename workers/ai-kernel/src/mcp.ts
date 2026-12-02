@@ -7,12 +7,14 @@
  *    agent_observe (tier 0) and agent_syscall (tier <= 1, gated by Policy Engine and external_tier_limit).
  */
 import type { JsonObject } from "../../control-plane-shared/src/http.ts";
+import { appendAuditEvent } from "../../control-plane-shared/src/audit.ts";
 import { CAPABILITIES, getAgent } from "../../control-plane-shared/src/capabilities.ts";
 import { observe, syscall } from "./syscall.ts";
 import { listAgents, listActions, setAgentStatus, setAgentsEnabled, wakeAgent, type KernelHttpEnv } from "./kernel.ts";
 import { listReports } from "./reports.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
+export const MCP_OBSERVE_LIMIT_PER_MIN = 60;
 
 interface Tool { name: string; description: string; inputSchema: JsonObject; approverOnly?: boolean }
 const str = (description: string) => ({ type: "string", description });
@@ -136,8 +138,35 @@ async function callAgentTool(env: KernelHttpEnv, tool: Tool, args: JsonObject, s
       if (!cap || cap.tier !== 0) {
         return text({ outcome: "denied", capability, reason: "agent_observe_requires_tier_0" }, true);
       }
+      // #335: at most MCP_OBSERVE_LIMIT_PER_MIN observe calls a minute per Access identity, counted from the audit
+      // trail (index event_type, created_at). Only calls that ran count; a refusal is recorded once a minute per
+      // identity, so a client hammering the endpoint adds no audit write per refused call.
+      const since = new Date(Date.now() - 60_000).toISOString();
+      const recent = await env.DB.prepare(
+        `SELECT COALESCE(SUM(outcome <> 'rate_limited'), 0) AS ran, COALESCE(SUM(outcome = 'rate_limited'), 0) AS refused
+         FROM audit_events WHERE event_type = 'mcp.agent_observe' AND created_at >= ? AND actor = ?`,
+      ).bind(since, session.accessIdentity).first<{ ran: number; refused: number }>();
+      if (Number(recent?.ran ?? 0) >= MCP_OBSERVE_LIMIT_PER_MIN) {
+        if (Number(recent?.refused ?? 0) === 0) {
+          await appendAuditEvent(env.DB, {
+            event_type: "mcp.agent_observe",
+            actor: session.accessIdentity,
+            subject: capability,
+            outcome: "rate_limited",
+            payload: { agent_id: session.agentId, limit_per_min: MCP_OBSERVE_LIMIT_PER_MIN },
+          });
+        }
+        return text({ outcome: "denied", capability, reason: "rate_limited", limit_per_min: MCP_OBSERVE_LIMIT_PER_MIN }, true);
+      }
       const input = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as JsonObject) : {};
       const res = await syscall(env, session.agentId, capability, input);
+      await appendAuditEvent(env.DB, {
+        event_type: "mcp.agent_observe",
+        actor: session.accessIdentity,
+        subject: capability,
+        outcome: String(res.outcome ?? "unknown"),
+        payload: { agent_id: session.agentId, input_keys: Object.keys(input).sort().slice(0, 20) },
+      });
       return text(res, res.outcome !== "succeeded");
     }
     case "agent_syscall": {
