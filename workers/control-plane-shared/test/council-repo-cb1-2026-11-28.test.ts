@@ -406,7 +406,8 @@ test("CB2-5. the overlay text is valid council_policy.v1 and the commit check re
 test("CB2-6. the record: ADR-0014 §13 and the SSOT document CB2a", () => {
   assert.ok(read("architecture/adr/0014-evolution-loop.md").includes("CB2a builds the overlay"));
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \((?:[^\n]*; )?council settings, 2026-11-28 /);
+  // Read through lastReviewedRecord(): the entry moved to docs/ssot-history/ on 2026-12-02 (#339 WP-1).
+  assert.match(lastReviewedRecord(), /(?:\(|; )council settings, 2026-11-28 \(owner: "Ya artinya kalau ada yang tidak perlu pasar buka dikerjakan dulu"/);
   assert.ok(ssot.includes("- **Council settings** (CB2a, 2026-11-28"));
 });
 

@@ -23,6 +23,7 @@ import Ask from "./pages/Ask";
 import Councils from "./pages/Councils";
 import Proposals from "./pages/Proposals";
 import Autonomy from "./pages/Autonomy";
+import Studio from "./pages/Studio";
 
 const SAFE = /^[A-Za-z0-9._@+:-]{1,128}$/;
 function parse(hash: string) {
@@ -75,6 +76,10 @@ export default function App() {
     // Owner 2026-11-13: Telegram alert channels, from the account menu.
     case "alerts": page = <Alerts />; break;
     case "code": page = <Code />; break;
+    // #339 WP-1 (2026-12-02): the Studio's read-only Ecosystem Explorer; #/studio/full opens it full-bleed, without the shell.
+    case "studio":
+      if (id === "full") return <Studio full />;
+      page = <Studio />; break;
     default: page = <Command />; current = "";
   }
   return <AppShell current={current}>{page}</AppShell>;
