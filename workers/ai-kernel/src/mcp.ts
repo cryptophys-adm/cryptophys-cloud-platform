@@ -141,6 +141,9 @@ async function callAgentTool(env: KernelHttpEnv, tool: Tool, args: JsonObject, s
       // #335: at most MCP_OBSERVE_LIMIT_PER_MIN observe calls a minute per Access identity, counted from the audit
       // trail (index event_type, created_at). Only calls that ran count; a refusal is recorded once a minute per
       // identity, so a client hammering the endpoint adds no audit write per refused call.
+      // Write volume: one hash-chained audit row per call that ran, at most 60 a minute (86,400 a day) per bound
+      // identity, plus at most one refusal row a minute. On 2026-12-02 no external principal was bound
+      // (agent_principals empty), so today's volume is zero; it grows only with each principal the owner binds.
       const since = new Date(Date.now() - 60_000).toISOString();
       const recent = await env.DB.prepare(
         `SELECT COALESCE(SUM(outcome <> 'rate_limited'), 0) AS ran, COALESCE(SUM(outcome = 'rate_limited'), 0) AS refused
