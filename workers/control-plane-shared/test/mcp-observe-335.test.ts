@@ -81,6 +81,13 @@ test("MT5-MCP #335: agent_observe enforces per-minute rate limit at MCP_OBSERVE_
 
   const limitedRow = db.raw.prepare("SELECT outcome FROM audit_events WHERE event_type = 'mcp.agent_observe' AND outcome = 'rate_limited'").get() as any;
   assert.equal(limitedRow?.outcome, "rate_limited");
+  // Review (2026-12-02): further refused calls in the same minute stay refused and add no audit row.
+  for (let i = 0; i < 5; i++) {
+    const again = JSON.parse(((await observeRpc(env, "platform.observe", {})).body as any).result.content[0].text);
+    assert.equal(again.reason, "rate_limited");
+  }
+  const refusedRows = db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type = 'mcp.agent_observe' AND outcome = 'rate_limited'").get() as any;
+  assert.equal(refusedRows.n, 1, "one refusal row a minute per identity");
   const chain = await verifyAuditChain(db as never);
   assert.equal(chain.valid, true);
 });

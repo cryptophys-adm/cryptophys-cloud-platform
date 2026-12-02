@@ -138,18 +138,27 @@ async function callAgentTool(env: KernelHttpEnv, tool: Tool, args: JsonObject, s
       if (!cap || cap.tier !== 0) {
         return text({ outcome: "denied", capability, reason: "agent_observe_requires_tier_0" }, true);
       }
+      // #335: at most MCP_OBSERVE_LIMIT_PER_MIN observe calls a minute per Access identity, counted from the audit
+      // trail (index event_type, created_at). Only calls that ran count; a refusal is recorded once a minute per
+      // identity, so a client hammering the endpoint adds no audit write per refused call.
+      // Write volume: one hash-chained audit row per call that ran, at most 60 a minute (86,400 a day) per bound
+      // identity, plus at most one refusal row a minute. On 2026-12-02 no external principal was bound
+      // (agent_principals empty), so today's volume is zero; it grows only with each principal the owner binds.
       const since = new Date(Date.now() - 60_000).toISOString();
       const recent = await env.DB.prepare(
-        "SELECT COUNT(*) AS n FROM audit_events WHERE event_type = 'mcp.agent_observe' AND actor = ? AND created_at >= ?",
-      ).bind(session.accessIdentity, since).first<{ n: number }>();
-      if (Number(recent?.n ?? 0) >= MCP_OBSERVE_LIMIT_PER_MIN) {
-        await appendAuditEvent(env.DB, {
-          event_type: "mcp.agent_observe",
-          actor: session.accessIdentity,
-          subject: capability,
-          outcome: "rate_limited",
-          payload: { agent_id: session.agentId, limit_per_min: MCP_OBSERVE_LIMIT_PER_MIN },
-        });
+        `SELECT COALESCE(SUM(outcome <> 'rate_limited'), 0) AS ran, COALESCE(SUM(outcome = 'rate_limited'), 0) AS refused
+         FROM audit_events WHERE event_type = 'mcp.agent_observe' AND created_at >= ? AND actor = ?`,
+      ).bind(since, session.accessIdentity).first<{ ran: number; refused: number }>();
+      if (Number(recent?.ran ?? 0) >= MCP_OBSERVE_LIMIT_PER_MIN) {
+        if (Number(recent?.refused ?? 0) === 0) {
+          await appendAuditEvent(env.DB, {
+            event_type: "mcp.agent_observe",
+            actor: session.accessIdentity,
+            subject: capability,
+            outcome: "rate_limited",
+            payload: { agent_id: session.agentId, limit_per_min: MCP_OBSERVE_LIMIT_PER_MIN },
+          });
+        }
         return text({ outcome: "denied", capability, reason: "rate_limited", limit_per_min: MCP_OBSERVE_LIMIT_PER_MIN }, true);
       }
       const input = args.input && typeof args.input === "object" && !Array.isArray(args.input) ? (args.input as JsonObject) : {};
