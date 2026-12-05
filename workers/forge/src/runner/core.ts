@@ -343,15 +343,35 @@ async function runWith(payload, env) {
       continue;
     }
     const reg = globalThis.__TESTS || { tests: [], before: [], after: [] };
+    const makeCtx = (prefix) => {
+      let skipped = false;
+      return {
+        get skipped() { return skipped; },
+        skip() { skipped = true; },
+        async test(subName, a, b) {
+          const subFn = typeof a === "function" ? a : b;
+          const subOpts = a && typeof a === "object" ? a : {};
+          const full = prefix + " > " + subName;
+          if (subOpts.skip || subOpts.todo || typeof subFn !== "function") {
+            out.results.push({ name: full, status: "skip" });
+            return;
+          }
+          const subCtx = makeCtx(full);
+          await subFn(subCtx);
+          if (subCtx.skipped) out.results.push({ name: full, status: "skip" });
+        },
+      };
+    };
     for (const t of reg.tests) {
       if (t.skip || t.todo) { out.results.push({ name: t.name, status: "skip" }); continue; }
       // Preserve module-scoped fixtures, but release every database created by this test and its hooks.
       const keepSqlite = new Set(globalThis.__SQL_DATABASES ?? []);
       try {
         for (const h of reg.before) await h();
-        await t.fn({});
+        const ctx = makeCtx(t.name);
+        await t.fn(ctx);
         for (const h of reg.after) await h();
-        out.results.push({ name: t.name, status: "pass" });
+        out.results.push({ name: t.name, status: ctx.skipped ? "skip" : "pass" });
       } catch (e) {
         out.results.push({ name: t.name, status: "fail", error: (String(e && e.message || e) + " | actual=" + JSON.stringify(e && e.actual)?.slice(0, 300) + " expected=" + JSON.stringify(e && e.expected)?.slice(0, 200) + " | " + String(e && e.stack || "").split("\\n").slice(1, 3).join(" ")).slice(0, 900) });
       } finally {

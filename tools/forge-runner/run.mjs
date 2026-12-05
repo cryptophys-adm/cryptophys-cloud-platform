@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -97,6 +98,22 @@ ${[...wasm.keys()].map((n) => `    (name = "${n}", wasm = embed "${n}"),`).join(
 const proc = spawn(WORKERD, ["serve", join(TMP, "config.capnp"), "--experimental"], { stdio: ["ignore", "pipe", "pipe"] });
 let stderr = "";
 proc.stderr.on("data", (d) => { stderr += d; });
+// Use node:http instead of global fetch (undici): Node 22 undici enforces a 300 s default headersTimeout
+// even when AbortSignal.timeout(15 * 60_000) is set, aborting full-suite workerd runs before headers arrive.
+function httpGet(url, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, { method: "GET", signal: AbortSignal.timeout(timeoutMs) }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", reject);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`request timeout after ${timeoutMs}ms`)));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 let run = null;
 try {
   for (let i = 0; i < 100 && !run; i++) {
@@ -104,9 +121,9 @@ try {
     if (proc.exitCode !== null) break;
     try {
       const query = new URLSearchParams({ runs: String(runs), ...(only ? { only } : {}) });
-      const res = await fetch(`http://127.0.0.1:${port}/?` + query, { signal: AbortSignal.timeout(15 * 60_000) });
-      run = res.ok ? await res.json() : { error: `HTTP ${res.status}: ${(await res.text()).slice(0, 400)}` };
-    } catch (e) { if (!String(e?.cause?.code ?? e).includes("ECONNREFUSED")) run = { error: String(e).slice(0, 400) }; }
+      const res = await httpGet(`http://127.0.0.1:${port}/?` + query, 15 * 60_000);
+      run = res.status >= 200 && res.status < 300 ? JSON.parse(res.text) : { error: `HTTP ${res.status}: ${res.text.slice(0, 400)}` };
+    } catch (e) { if (!String(e?.code ?? e?.cause?.code ?? e).includes("ECONNREFUSED")) run = { error: String(e).slice(0, 400) }; }
   }
 } finally { proc.kill("SIGKILL"); }
 if (!run || run.error) {
