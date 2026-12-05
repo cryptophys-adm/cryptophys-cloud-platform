@@ -45,6 +45,8 @@ export interface Env {
 
 /** ADR-0010: the Console is mounted under this path on the Nexus host (Workers route nexus.cryptophys.work/console*). */
 export const MOUNT = "/console";
+/** #339 WP-1 (2026-12-02): /console/studio is a short link to the Studio (#/studio), behind the same Console gate. */
+export const STUDIO_PATH = "/studio";
 
 export type ConsoleService = "kernel" | "recovery" | "registry" | "policy" | "drift" | "audit" | "orchestrator" | "platform" | "forge" | "aether";
 
@@ -329,6 +331,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
       return deniedPage(operator.deniedActor, env.NEXUS_ORIGIN, method, url.pathname.startsWith(`${MOUNT}/`) ? MOUNT : "");
     }
     return operator.response;
+  }
+
+  if (path === STUDIO_PATH || path === `${STUDIO_PATH}/`) {
+    if (method !== "GET" && method !== "HEAD") return json({ error: "method_not_allowed" }, 405);
+    return new Response(null, { status: 302, headers: { location: `${url.pathname.startsWith(`${MOUNT}/`) ? MOUNT : ""}/#/studio`, "cache-control": "no-store" } });
   }
 
   if (!path.startsWith("/api/")) {

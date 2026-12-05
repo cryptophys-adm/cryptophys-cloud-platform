@@ -90,7 +90,8 @@ test("IO2. the account's storage of 2026-11-17: every xauusd and Aether resource
   }
   const detail = (w: string) => fs.find((f) => f.worker === w)!.detail;
   assert.equal(detail("d1:aether-knowledge"), "D1 aether-knowledge is owned by organ aether: bound in cryptophys-adm/cryptophys-aether wrangler.jsonc (AETHER_DB) and its organism.json storage.d1; no wrangler.toml of this repository binds it (informational)");
-  assert.equal(detail("kv:xauusd-fundamental-news-oauth"), "KV xauusd-fundamental-news-oauth is owned by organ xauusd: bound in cryptophys-adm/xauusd-ai-trading-assistant fundamental-news-ingestion/wrangler.jsonc (OAUTH_STORE); no wrangler.toml of this repository binds it (informational)");
+  // 2026-12-01 (TV exit): the source names when OAUTH_STORE stopped binding it; the namespace stays the organ's.
+  assert.equal(detail("kv:xauusd-fundamental-news-oauth"), "KV xauusd-fundamental-news-oauth is owned by organ xauusd: bound in cryptophys-adm/xauusd-ai-trading-assistant fundamental-news-ingestion/wrangler.jsonc (OAUTH_STORE until TV-exit #7, xauusd#714); no wrangler.toml of this repository binds it (informational)");
   assert.equal(detail("r2:xauusd-room-transcripts"), "R2 xauusd-room-transcripts is owned by organ xauusd: bound in cryptophys-adm/xauusd-ai-trading-assistant wrangler.jsonc (ROOM_TRANSCRIPTS); no wrangler.toml of this repository binds it (informational)");
   assert.match(detail("d1:xauusd-signals-preview"), /^D1 xauusd-signals-preview is owned by organ xauusd: bound in cryptophys-adm\/xauusd-ai-trading-assistant wrangler\.preview\.jsonc /);
   // A KV renamed on the account still matches by the config's id.

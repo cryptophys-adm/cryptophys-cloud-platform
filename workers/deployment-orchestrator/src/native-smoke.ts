@@ -34,6 +34,12 @@ const API = "https://api.cloudflare.com/client/v4";
 export const SMOKE_SECRETS = ["CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"] as const;
 export const SMOKE_ATTEMPTS = 5;
 export const SMOKE_DELAY_MS = 3_000;
+/**
+ * #338: while a tagged /health still answers the previous version's tag (the new version is uploaded and deployed but
+ * not yet served at the edge), the probe keeps waiting, up to this many more attempts (SMOKE_DELAY_MS apart, about
+ * a minute in all). Any other contract failure fails at SMOKE_ATTEMPTS as before.
+ */
+export const SMOKE_TAG_WAIT_ATTEMPTS = 15;
 
 /** What a probe's check can read besides the body. */
 export interface SmokeContext { service: string; tag: string; now: number }
@@ -227,7 +233,9 @@ export const SMOKE_TABLE: Readonly<Record<string, UnitSmoke>> = {
   },
 };
 
-export type SmokeOutcome = { ok: true; probes: string[] } | { ok: false; probe: string; reason: string; probes: string[] };
+/** #338: what the failing probe saw, bounded: the HTTP status, the version.tag of a JSON body (or null) and the attempts. */
+export interface SmokeSeen { status: number | null; tag: string | null; attempts: number }
+export type SmokeOutcome = { ok: true; probes: string[] } | { ok: false; probe: string; reason: string; probes: string[]; seen?: SmokeSeen };
 
 /** The smoke hooks executeNativeDeploy calls; `skipped` (the reason) when the runner cannot probe at all. */
 export interface SmokeHooks {
@@ -281,21 +289,25 @@ export class SmokeRunner implements SmokeHooks {
     return (this.subdomain = s);
   }
 
-  private async probe(p: SmokeProbe, tag: string): Promise<string | null> {
-    if ("reason" in this.token) return this.token.reason;
+  private async probe(p: SmokeProbe, tag: string): Promise<{ reason: string; seen?: SmokeSeen } | null> {
+    if ("reason" in this.token) return { reason: this.token.reason };
     let origin: string;
-    try { origin = p.origin === "workers_dev" ? `https://${p.service}.${await this.workersDev()}.workers.dev` : p.origin; } catch (err) { return String((err as Error).message); }
+    try { origin = p.origin === "workers_dev" ? `https://${p.service}.${await this.workersDev()}.workers.dev` : p.origin; } catch (err) { return { reason: String((err as Error).message) }; }
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(p.headers ?? {})) headers[k] = v.replace("{base}", origin);
     if (p.auth === "service_token") { headers["CF-Access-Client-Id"] = this.token.id; headers["CF-Access-Client-Secret"] = this.token.secret; }
     let last = "no_attempt";
-    const attempts = p.attempts ?? SMOKE_ATTEMPTS;
-    for (let i = 0; i < attempts; i++) {
+    let seen: SmokeSeen = { status: null, tag: null, attempts: 0 };
+    let budget = p.attempts ?? SMOKE_ATTEMPTS;
+    let waited = 0;
+    for (let i = 0; i < budget; i++) {
       if (i > 0) await sleep(this.delayMs);
+      seen = { ...seen, attempts: i + 1 };
       let res: Response;
       try {
         res = await this.fetcher(origin + p.path, { method: p.method, headers, redirect: "manual", ...(p.body ? { body: p.body } : {}) });
-      } catch { last = "fetch_failed"; continue; }
+      } catch { last = "fetch_failed"; seen = { ...seen, status: null, tag: null }; continue; }
+      seen = { ...seen, status: res.status, tag: null };
       if (!p.status.includes(res.status)) { last = `http_${res.status}`; await res.body?.cancel().catch(() => undefined); continue; }
       if (!p.check) { await res.body?.cancel().catch(() => undefined); return null; }
       const body = await res.json().catch(() => undefined);
@@ -304,15 +316,20 @@ export class SmokeRunner implements SmokeHooks {
       try { ok = p.check(body, { service: p.service, tag, now: this.now() }); } catch { ok = false; }
       if (ok) return null;
       last = "contract_failed";
+      // #338: only the version tag is kept from the body (bounded, no secret); a previous tag means the new version
+      // is not served yet, so the probe waits a little longer instead of failing the deploy on propagation.
+      const seenTag = isObj(body) && isObj(body.version) && typeof body.version.tag === "string" ? String(body.version.tag).slice(0, 40) : null;
+      seen = { ...seen, tag: seenTag };
+      if (seenTag !== null && seenTag !== tag && waited < SMOKE_TAG_WAIT_ATTEMPTS && i === budget - 1) { budget++; waited++; last = "tag_pending"; }
     }
-    return last;
+    return { reason: last === "tag_pending" ? "contract_failed" : last, seen };
   }
 
   private async run(probes: SmokeProbe[], unit: string, tag: string): Promise<SmokeOutcome> {
     const done: string[] = [];
     for (const p of probes) {
       const failed = await this.probe(p, tag);
-      if (failed) return { ok: false, probe: `${unit}:${p.id}`, reason: failed, probes: done };
+      if (failed) return { ok: false, probe: `${unit}:${p.id}`, reason: failed.reason, probes: done, ...(failed.seen ? { seen: failed.seen } : {}) };
       done.push(`${unit}:${p.id}`);
     }
     return { ok: true, probes: done };

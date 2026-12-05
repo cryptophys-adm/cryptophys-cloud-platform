@@ -85,11 +85,13 @@ function setup(o: { answers?: unknown[]; forge?: Partial<{ written: Record<strin
   const storage = { put: async (k: string, v: unknown) => { store.set(k, v); }, get: async (k: string) => store.get(k) };
   return { db, env, ai, proposals, storage, store };
 }
-function intent(db: Db, o: { source?: string; repo?: string; title?: string; at?: number; proposal?: string } = {}): string {
+// 2026-12-01 (#328, migration 0095): the evolver takes only a stated code change, so these intents state it.
+function intent(db: Db, o: { source?: string; repo?: string; title?: string; at?: number; proposal?: string; mode?: string | null; assignee?: string | null } = {}): string {
   const id = `int_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const origin = o.source === "council" ? { origin: "xauusd", proposal_id: o.proposal ?? "cp_1" } : {};
-  db.raw.prepare("INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'Make a equal 2.', '[]', 'queued', ?, ?)")
-    .run(id, o.source ?? "owner", id, JSON.stringify(origin), o.repo ?? "platform", o.title ?? "Raise a", new Date(o.at ?? NOW - HOUR).toISOString(), new Date(o.at ?? NOW - HOUR).toISOString());
+  db.raw.prepare("INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, origin_json, target_repo, title, spec, evidence_refs_json, state, created_at, updated_at, task_mode, assignee) VALUES (?, ?, ?, ?, ?, ?, 'Make a equal 2.', '[]', 'queued', ?, ?, ?, ?)")
+    .run(id, o.source ?? "owner", id, JSON.stringify(origin), o.repo ?? "platform", o.title ?? "Raise a", new Date(o.at ?? NOW - HOUR).toISOString(), new Date(o.at ?? NOW - HOUR).toISOString(),
+      o.mode === undefined ? "code_change" : o.mode, o.assignee ?? null);
   return id;
 }
 const evolutions = (db: Db) => rows(db, "SELECT * FROM evolutions_v2 ORDER BY started_at, rowid");
@@ -314,4 +316,40 @@ test("V10. the control-plane deploy smoke: the evolver at tier 2 is the one agen
   assert.equal(probe.check!(body({ agent_id: "someone-else", tier_max: 2 }), ctx), false, "no other agent above tier 1");
   assert.equal(probe.check!(body(), ctx), true);
   assert.equal(probe.check!({ agents_enabled: true, agents: [] }, ctx), false, "the supervisor is still required");
+});
+
+// #328 (2026-12-01): no route reaches code.read or code.propose without a stated code change for the evolver.
+test("TM-C1. a read-only, unstated or other-assignee intent is never taken: no AI call, no code.read, no code.propose; it stays queued", async () => {
+  const s = setup();
+  const ro = intent(s.db, { mode: "read_only", at: NOW - 4 * HOUR });
+  const none = intent(s.db, { mode: null, at: NOW - 3 * HOUR });
+  const other = intent(s.db, { assignee: "xauusd-worker", at: NOW - 2 * HOUR });
+  const external = intent(s.db, { repo: "xauusd", at: NOW - HOUR });
+  const r = await runEvolverCycle(s.env as never, s.storage, NOW);
+  assert.deepEqual([r.outcome, (r as any).reason], ["idle", "no_queued_intent"], JSON.stringify(r));
+  assert.deepEqual([s.ai.calls.length, s.proposals.length, evolutions(s.db).length], [0, 0, 0]);
+  assert.deepEqual(rows(s.db, "SELECT resource FROM policy_decisions WHERE resource IN ('code.read', 'code.propose')"), []);
+  for (const id of [ro, none, other, external]) assert.equal(intentOf(s.db, id).state, "queued", id);
+});
+
+test("TM-C2. beside them, a stated code change (unassigned, or the evolver's own) is taken as before", async () => {
+  const s = setup();
+  intent(s.db, { mode: "read_only", at: NOW - 5 * HOUR });
+  const mine = intent(s.db, { assignee: EVOLVER_ID, at: NOW - 4 * HOUR });
+  const r = await runEvolverCycle(s.env as never, s.storage, NOW);
+  assert.equal(r.outcome, "proposed", JSON.stringify(r));
+  assert.equal(r.intent_id, mine);
+  assert.equal(rows(s.db, "SELECT COUNT(*) AS n FROM policy_decisions WHERE resource = 'code.propose' AND decision = 'allow'")[0].n, 1);
+});
+
+test("TM-C3. a malformed plan is refused with the rule that failed, never the output, within the call budget", async () => {
+  const s = setup({ answers: [{ files: ["../etc/passwd"], approach: "x" }] });
+  intent(s.db, {});
+  const r = await runEvolverCycle(s.env as never, s.storage, NOW);
+  assert.notEqual(r.outcome, "proposed");
+  assert.ok(s.ai.calls.length <= MAX_AI_CALLS);
+  assert.equal(s.proposals.length, 0);
+  const failures = rows(s.db, "SELECT * FROM ai_failures").map((f) => JSON.stringify(f));
+  assert.ok(failures.some((f) => f.includes("files_invalid_path")), JSON.stringify(failures));
+  assert.ok(!failures.some((f) => f.includes("passwd")), "the model's output is never stored");
 });

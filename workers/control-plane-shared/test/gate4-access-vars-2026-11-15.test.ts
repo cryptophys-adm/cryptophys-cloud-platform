@@ -203,7 +203,8 @@ test("G4-2. a failed smoke test restores every changed Worker, like a failed liv
   assert.equal(run.service, "cryptophys-audit-ledger");
   assert.equal(run.restored, true);
   assert.equal(run.production_changed, true);
-  assert.deepEqual(run.smoke, { status: "failed", reason: "http_503", probe: "control-plane:cryptophys-audit-ledger:ready", probes: 5 });
+  // 2026-12-02 (#338): a failed smoke also records what the probe saw: the status, a JSON body's version.tag, the attempts.
+  assert.deepEqual(run.smoke, { status: "failed", reason: "http_503", probe: "control-plane:cryptophys-audit-ledger:ready", probes: 5, seen: { status: 503, tag: null, attempts: 5 } });
   assert.ok(run.steps.includes("cryptophys-policy-engine:smoke_passed"));
   assert.ok(run.steps.indexOf("cryptophys-audit-ledger:restored") < run.steps.indexOf("cryptophys-policy-engine:restored"), "newest change first");
   assert.deepEqual(cf.script("cryptophys-policy-engine").active, before.pe);

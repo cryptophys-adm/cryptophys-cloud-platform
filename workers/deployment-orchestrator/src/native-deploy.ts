@@ -745,7 +745,7 @@ export interface DeployRun {
    * Gate 4: the workflows' smoke tests through Access. `skipped` (with the reason) while the Orchestrator holds no
    * service token; `failed` names the probe; a failure restores like a failed live check.
    */
-  smoke?: { status: "passed" | "failed" | "skipped"; reason?: string; probe?: string; probes: number };
+  smoke?: { status: "passed" | "failed" | "skipped"; reason?: string; probe?: string; probes: number; seen?: { status: number | null; tag: string | null; attempts: number } };
   /**
    * 2026-11-16: per Worker whose active version did not bind its declared service bindings, the bindings resent
    * (`restored`, names and what differed), the undeclared ones that refused the deploy, and whether the Worker was
@@ -933,7 +933,8 @@ export async function executeNativeDeploy(
   const runSmoke = async (r: Awaited<ReturnType<SmokeHooks["afterUnit"]>>) => {
     smokeRan.push(...r.probes);
     if (!r.ok) {
-      smoke = { status: "failed", reason: r.reason, probe: r.probe, probes: smokeRan.length };
+      // #338: what the failing probe saw (status, version.tag, attempts), never the body.
+      smoke = { status: "failed", reason: r.reason, probe: r.probe, probes: smokeRan.length, ...(r.seen ? { seen: r.seen } : {}) };
       throw new Error(`smoke_failed: ${r.probe}: ${r.reason}`);
     }
     smoke = { status: "passed", probes: smokeRan.length };

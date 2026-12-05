@@ -69,7 +69,7 @@ export const freshnessApplies = (state: string, assignee: string | null): boolea
  * deployed or closed for another repository today (the coordinator's review, 2026-11-28).
  * `stale` marks a proposed intent unchanged for 7 days (display only: proposed never expires).
  */
-export function nextActor(i: { state: string; assignee?: string | null; updated_at?: string | null; target_repo?: string | null }, now = Date.now()): { next_actor: NextActor; stale: boolean } {
+export function nextActor(i: { state: string; assignee?: string | null; updated_at?: string | null; target_repo?: string | null; task_mode?: string | null }, now = Date.now()): { next_actor: NextActor; stale: boolean } {
   const external = typeof i.target_repo === "string" && i.target_repo !== PLATFORM_REPO;
   const stale = i.state === "proposed" && typeof i.updated_at === "string" && Date.parse(i.updated_at) + FRESH_MS <= now;
   switch (i.state) {
@@ -79,7 +79,9 @@ export function nextActor(i: { state: string; assignee?: string | null; updated_
     case "merged": return { next_actor: external ? "owner" : "deploy", stale: false };
     case "deployed": return { next_actor: external ? "owner" : "measurement", stale: false };
     case "closed": case "refused": case "rejected": return { next_actor: "none", stale: false };
-    default: return { next_actor: "evolver", stale: false }; // the platform's own intents
+    // #328: the evolver takes only a stated code change (pickIntent); a read-only or unstated platform intent is the
+    // orchestrator's (or the owner's). A caller that does not read task_mode (undefined) keeps the old answer.
+    default: return { next_actor: i.task_mode === undefined || i.task_mode === "code_change" ? "evolver" : "orchestrator", stale: false };
   }
 }
 
@@ -170,7 +172,8 @@ export async function progressExternalIntent(db: D1Database, who: ProgressActor,
   const expires_at = freshnessApplies(to, row.assignee) ? new Date(now + FRESH_MS).toISOString() : null;
   const close_code: CloseCode | null = to === "refused" ? "refused" : to === "closed" ? "completed" : null;
   const reason = note ?? to;
-  const refs = { intent_id: intentId, ...(ref ?? {}), ...(row.assignee ? { assignee: row.assignee } : {}), ...(close_code ? { close_code } : {}) };
+  // #327: expires_at rides along while the freshness applies, so the return path (Nexus's chainOf) sees the deadline.
+  const refs = { intent_id: intentId, ...(ref ?? {}), ...(row.assignee ? { assignee: row.assignee } : {}), ...(expires_at ? { expires_at } : {}), ...(close_code ? { close_code } : {}) };
   try {
     await appendAuditEventWithMutation(
       db,

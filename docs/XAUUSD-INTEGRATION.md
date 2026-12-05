@@ -168,7 +168,7 @@ export function publishToPlatform(env: Env, ctx: ExecutionContext, agentId: stri
 6. **No reverse access.** The binding only lets the xauusd Worker publish reports and memories. The platform keeps only **reading** `GET /api/decisions`, and never writes to the xauusd repository or its Workers.
 7. **The xauusd read API is behind Access (owner 2026-11-08).** `provision-access.yml` adds `ai.cryptophys.work/api/*` as a path destination of the one platform Access application, with the same policies.
    - **Who gets in:** the CI service token, the operators and the Nexus accounts.
-   - **What stays public:** the rest of that host. TradingView posts to `/webhook`, which is protected by its secret, and the deploys probe `/health` and `/ready`.
+   - **What stays public:** the rest of that host. `/webhook` answers 410 since xauusd retired the TradingView alert webhooks (S3, 2026-11-27; `WEBHOOK_INGEST` "off"), and the deploys probe `/health` and `/ready`.
    - **Who is unaffected:** the AI Kernel (`XAUUSD_AI`) and Nexus (`AI_WORKER`). Both read `/api/*` over Service Bindings, which do not pass through Access.
    - **How it is checked:** each provisioning run verifies the lock on `/api/status` and that `/health` is still open.
 

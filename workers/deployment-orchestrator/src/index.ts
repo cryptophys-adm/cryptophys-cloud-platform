@@ -154,6 +154,18 @@ export async function dispatchWorkflow(token: string, workflow: string, inputs: 
   return { status: (await send()).status, attempts: 2 };
 }
 
+/**
+ * #338: the dispatch lock to free after a routine native deploy failed: only when production was restored (restored
+ * true, no Worker left on the new version) and the request came from consensus or a recovery plan. Pure.
+ */
+export function restoredDeployLock(run: { ok: boolean; restored?: boolean; not_restored?: string[] }, unit: { workflow: string } | null | undefined,
+  sha: string, details: Record<string, unknown>): string | null {
+  if (run.ok || run.restored !== true || (run.not_restored?.length ?? 0) > 0 || !unit || !/^[0-9a-f]{40}$/.test(sha)) return null;
+  if (typeof details.plan_id === "string" && details.plan_id) return `recovery:${unit.workflow}:${sha}`;
+  if (typeof details.proposal_id === "string" && details.proposal_id) return `consensus:${unit.workflow}:${sha}`;
+  return null;
+}
+
 /** Release a dispatch lock when nothing was dispatched, so a later proposal or plan can try again. */
 async function releaseLock(env: Env, name: string, sha: string): Promise<void> {
   try {
@@ -1400,6 +1412,17 @@ export async function runNativeExecutors(env: Env, now = Date.now(), fetcher: ty
         await publishRetireReport(env, r, details, { ok: false, reason: run.reason, changed: run.changed === true, steps: run.steps });
       }
     } else if (!run.ok) {
+      // #338: a routine native deploy that failed and restored production frees its commit's dispatch lock, so the
+      // Supervisor's bounded retry (DEPLOY_RETRY_AFTER_MS, DEPLOY_RETRIES_PER_COMMIT; ai-kernel supervisor.ts) can
+      // dispatch it again. The retry cap stays there. A failure that did not restore production keeps its lock.
+      const lockToFree = isDeploy && details.redeploy !== IDENTITY_REDEPLOY ? restoredDeployLock(run, unitForService(r.service_id), r.requested_version, details) : null;
+      if (lockToFree) {
+        await releaseLock(env, lockToFree, r.requested_version);
+        await appendAuditEvent(env.DB, {
+          event_type: "deployment.dispatch_lock_released", actor: "system:deployment-orchestrator", subject: r.service_id, outcome: "released",
+          payload: { request_id: r.request_id, lock: lockToFree, commit_sha: r.requested_version, reason: run.reason ?? null },
+        });
+      }
       await publishAgentReport(env.AGENTS, "deployment-orchestrator", {
         kind: "platform_digest", severity: "critical",
         subject: isDeploy

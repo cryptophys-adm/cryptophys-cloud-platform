@@ -15,6 +15,9 @@ import { POLICY_PARAMETERS, isPolicyParameter, validPolicyValue } from "./policy
 
 export const TP_SCHEMA = "typed_proposal.v1";
 export const TP_KINDS = ["policy_parameter", "repository_task", "vision_kpi", "shadow_arm"] as const;
+/** #328 (migration 0095): what a repository task asks for. Only code_change reaches the evolver. */
+export const TASK_MODES = ["code_change", "read_only"] as const;
+export type TaskMode = (typeof TASK_MODES)[number];
 export type TpKind = (typeof TP_KINDS)[number];
 export const TP_STATES = ["draft", "confirmed", "rejected", "handoff_pending", "handed_off", "failed", "expired"] as const;
 export type TpState = (typeof TP_STATES)[number];
@@ -81,6 +84,8 @@ export function validateTypedProposal(p: any): string[] {
     case "repository_task":
       if (p.target !== "platform") e.push("target: the platform repository (other repositories wait for ADR-0018)");
       if (!text(p.params.spec, TP_LIMITS.spec)) e.push("params.spec");
+      // #328: optional; code_change reaches the evolver, read_only never does (it waits for the orchestrator or the owner).
+      if (p.params.task_mode !== undefined && !TASK_MODES.includes(p.params.task_mode as TaskMode)) e.push("params.task_mode: code_change or read_only");
       break;
     case "vision_kpi":
       if (typeof p.target !== "string" || !/^[a-z][a-z0-9_.-]{1,63}$/.test(p.target)) e.push("target: a KPI id");

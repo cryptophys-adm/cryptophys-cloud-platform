@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { migratedDb } from "./harness.ts";
+import { lastReviewedRecord, migratedDb } from "./harness.ts";
 import { FLUSH, ZERO_SHA, pktLine } from "../../forge/src/merge.ts";
 import { commitObject, gitObject, treeBody } from "../../forge/src/evolution.ts";
 import {
@@ -302,7 +302,8 @@ test("CB1-10. the record: ADR-0014 §13 cites the owner, the manifest lists C4 t
   const m = JSON.parse(read("architecture/adr/progress/0014.json"));
   assert.deepEqual(m.phases.filter((p: any) => ["C4", "C5", "C6"].includes(p.id)).map((p: any) => [p.id, p.evidence.kind]), [["C4", "audit_event"], ["C5", "audit_event"], ["C6", "not_measurable_yet"]]);
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \((?:[^\n]*; )?council repository, 2026-11-28 \(owner: "sementara B dulu/);
+  // 2026-12-01: the entry rotated out of line 5 into docs/ssot-history (2026-12-01-02); either place counts.
+  assert.match(lastReviewedRecord(), /(?:\(|; )council repository, 2026-11-28 \(owner: "sementara B dulu/);
   assert.ok(ssot.includes("- **Council repository** (owner, 2026-11-28"));
 });
 
@@ -405,7 +406,8 @@ test("CB2-5. the overlay text is valid council_policy.v1 and the commit check re
 test("CB2-6. the record: ADR-0014 §13 and the SSOT document CB2a", () => {
   assert.ok(read("architecture/adr/0014-evolution-loop.md").includes("CB2a builds the overlay"));
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \((?:[^\n]*; )?council settings, 2026-11-28 /);
+  // Read through lastReviewedRecord(): the entry moved to docs/ssot-history/ on 2026-12-02 (#339 WP-1).
+  assert.match(lastReviewedRecord(), /(?:\(|; )council settings, 2026-11-28 \(owner: "Ya artinya kalau ada yang tidak perlu pasar buka dikerjakan dulu"/);
   assert.ok(ssot.includes("- **Council settings** (CB2a, 2026-11-28"));
 });
 
@@ -584,7 +586,8 @@ test("CB2b-6. the record: migration 0093 is additive; ADR-0014 §13, manifest C5
   const c5 = JSON.parse(read("architecture/adr/progress/0014.json")).phases.find((p: any) => p.id === "C5");
   assert.deepEqual([c5.evidence.kind, c5.evidence.event_type], ["audit_event", "forge.council_allowlist_merged"]);
   const ssot = read("docs/SSOT.md");
-  assert.match(ssot.split("\n")[4], /^Last reviewed: 2026-11-16 \(council allowlist gate, 2026-11-28 /);
+  // 2026-12-01: newer entries go first; the CB2b entry stays in line 5 (or, once rotated, in docs/ssot-history).
+  assert.match(lastReviewedRecord(), /(?:\(|; )council allowlist gate, 2026-11-28 /);
   assert.ok(ssot.includes("- **Council allowlist gate** (CB2b, 2026-11-28"));
 });
 

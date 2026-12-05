@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import {
   Activity, Bot, Brain, CandlestickChart, Database, GitBranch, Menu, Scale, Server,
   Sparkles, Terminal, Wrench, X, ExternalLink, Home, Gavel, Users,
-  FolderGit2, LogOut, UserRound, ArrowLeftRight, Inbox, BellRing, Compass, MessageSquareText, UsersRound, FileCheck2, Gauge } from "lucide-react";
+  FolderGit2, LogOut, UserRound, ArrowLeftRight, Inbox, BellRing, Compass, MessageSquareText, UsersRound, FileCheck2, Gauge, Network } from "lucide-react";
 import { ACCESS_LOGOUT, SWITCH_ACCOUNT } from "../lib/api";
 import { useSession } from "../lib/session";
 import { useOverview } from "../lib/overview";
@@ -33,6 +33,8 @@ export const NAV = [
   { label: "Knowledge", href: "#/knowledge", key: "knowledge", icon: Sparkles },
   // ADR-0016 T0: the vision the organism grows toward (read-only).
   { label: "Vision", href: "#/vision", key: "vision", icon: Compass },
+  // #339 WP-1 (2026-12-02): the Studio's read-only Ecosystem Explorer (desired against observed, per organ).
+  { label: "Studio", href: "#/studio", key: "studio", icon: Network },
   { label: "Recovery", href: "#/recovery", key: "recovery", icon: Wrench },
   { label: "Infrastructure", href: "#/infrastructure", key: "infrastructure", icon: Server },
   { label: "Pipelines", href: "#/pipelines", key: "pipelines", icon: GitBranch },
@@ -50,7 +52,7 @@ export const NAV_GROUPS: { title: string; keys: string[] }[] = [
   { title: "Decide", keys: ["ask", "councils", "proposals", "consensus", "autonomy"] },
   { title: "Agents", keys: ["agents", "cognition"] },
   { title: "Knowledge", keys: ["knowledge", "vision"] },
-  { title: "Operations", keys: ["recovery", "infrastructure", "pipelines", "code"] },
+  { title: "Operations", keys: ["studio", "recovery", "infrastructure", "pipelines", "code"] },
   { title: "Audit", keys: ["policy", "ledger"] },
   { title: "Admin", keys: ["users", "alerts"] },
 ];

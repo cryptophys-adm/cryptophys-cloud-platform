@@ -1239,3 +1239,26 @@ assert "ALTER TABLE MODEL_ROUTER_STATE_0091 RENAME TO MODEL_ROUTER_STATE" in mrs
 assert not re.search(r"\b(DELETE|UPDATE)\b", mrs_code), "0091 copies rows; it deletes and updates none"
 assert "MODEL_ROUTER." not in mrs_code, "no migration grants the model router capabilities"
 print("PASS: 0091 model_router_systems (per-system switches: the 0090 row kept as Cerebrum's, off_paid moved to the global stop, CTA and xauusd seeded off, CHECKs hold, audit trail untouched)")
+
+# Migration 0095 (#328, 2026-12-01): evolution_intents_v2.task_mode, additive. One nullable column with a CHECK; every
+# existing row keeps its values (NULL mode); no other table changes.
+tm_db = sqlite3.connect(":memory:")
+tm_db.execute("PRAGMA foreign_keys = ON")
+for migration in sorted(ROOT.glob("*.sql")):
+    if migration.name < "0095_":
+        tm_db.executescript(migration.read_text(encoding="utf-8"))
+tm_db.execute("INSERT INTO evolution_intents_v2 (intent_id, source, source_ref, target_repo, title, state, created_at, updated_at) VALUES ('int_0123456789ab', 'owner', 'r', 'platform', 't', 'queued', 'x', 'x')")
+tm_before = tm_db.execute("SELECT * FROM evolution_intents_v2").fetchall()
+tm_tables = {r[0]: r[1] for r in tm_db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'evolution_intents_v2'")}
+tm_sql = (ROOT / "0095_evolution_task_mode.sql").read_text(encoding="utf-8")
+tm_db.executescript(tm_sql)
+assert [r[0] for r in tm_db.execute("SELECT task_mode FROM evolution_intents_v2")] == [None], "existing rows: no stated mode"
+assert [tuple(r[:-1]) for r in tm_db.execute("SELECT * FROM evolution_intents_v2").fetchall()] == tm_before, "existing values unchanged"
+assert {r[0]: r[1] for r in tm_db.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'evolution_intents_v2'")} == tm_tables, "no other table changes"
+for mode in ("code_change", "read_only"):
+    tm_db.execute("UPDATE evolution_intents_v2 SET task_mode = ?", (mode,))
+expect_integrity_error("0095 task_mode", lambda: tm_db.execute("UPDATE evolution_intents_v2 SET task_mode = 'investigate'"))
+tm_code = "\n".join(line.split("--", 1)[0] for line in tm_sql.splitlines()).upper()
+assert not re.search(r"\b(DELETE|DROP|UPDATE|INSERT)\b", tm_code), "0095 only adds a column"
+tm_db.close()
+print("PASS: 0095 evolution_task_mode (additive: one CHECKed nullable column, existing rows unstated, nothing else changes)")
